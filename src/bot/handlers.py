@@ -19,7 +19,8 @@ from telegram.ext import (
     filters,
 )
 
-from ..core import config, redact
+from ..core import config, redact, store
+from ..router import router
 from ..understand import language, ocr, speech
 from ..understand.message import Message
 from . import messages_hi_en as M
@@ -34,12 +35,30 @@ def _consented(context: ContextTypes.DEFAULT_TYPE) -> bool:
 
 
 async def _echo_message(update: Update, msg: Message) -> None:
-    """Reply with what we understood from the input."""
+    """Understand -> route -> store -> reply (Phase 3).
+
+    The helpers in later phases will replace the generic 'this looks like'
+    line with real help (scam risk, bill reminder, etc.).
+    """
     if not msg.text:
         await update.message.reply_text(M.COULD_NOT_READ)
         return
-    lang_note = f"\n\n(type: {msg.input_type}, language: {msg.language})"
-    await update.message.reply_text(f"{M.READ_PREFIX}\n{msg.text}{lang_note}")
+
+    # Route the message (rules first, Claude for unclear cases).
+    result = router.route(msg)
+
+    # Store the redacted message + routing result (never crash on DB errors).
+    try:
+        user_id = update.effective_user.id if update.effective_user else None
+        store.save_routed(msg, result, user_id=user_id)
+    except Exception:
+        pass
+
+    reply = (
+        f"{M.READ_PREFIX}\n{msg.text}\n\n"
+        f"{M.routed_line(result.type, result.reason)}"
+    )
+    await update.message.reply_text(reply)
 
 
 # --------------------------------------------------------------------------- #

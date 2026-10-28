@@ -57,3 +57,18 @@ TRANSCRIBING = (
     "🎧 आपका वॉइस नोट सुन रहा हूँ... (पहली बार थोड़ा समय लग सकता है)\n"
     "Listening to your voice note... (the first one may take a little longer)"
 )
+
+# Friendly bilingual label for each routed type (Phase 3 reply).
+TYPE_LABELS = {
+    "scam": "⚠️ धोखाधड़ी हो सकती है / possible scam",
+    "fake_news": "📰 शायद झूठी खबर / possibly fake news",
+    "bill_or_letter": "🧾 बिल या पत्र / a bill or letter",
+    "medicine": "💊 दवाई / a medicine",
+    "normal": "✅ सामान्य संदेश / a normal message",
+}
+
+# Line shown after "I read" telling the user what kind of message it looks like.
+def routed_line(type_key: str, reason: str) -> str:
+    label = TYPE_LABELS.get(type_key, type_key)
+    why = f" — {reason}" if reason else ""
+    return f"🔎 यह लगता है / This looks like: {label}{why}"

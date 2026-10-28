@@ -1,0 +1,29 @@
+# Saathi-Rakshak — Python dependencies (Python 3.11), pinned versions.
+# Installed phase by phase. For Phase 1 you only need the first two.
+
+# --- Phase 1: bot skeleton + config ---
+python-telegram-bot==21.9
+python-dotenv==1.0.1
+
+# --- Phase 2: understanding inputs (OCR, speech, language) ---
+pytesseract==0.3.13
+Pillow==11.1.0
+faster-whisper==1.1.1
+requests==2.32.3          # needed by faster-whisper to download the model
+
+# --- Phase 4/8: matching + fact-check search ---
+rapidfuzz==3.11.0
+sentence-transformers==3.3.1
+chromadb==0.5.23
+
+# --- Phase 5/6: reminders ---
+APScheduler==3.11.0
+
+# --- Phase 10 (optional): small scam classifier ---
+scikit-learn==1.6.1
+
+# --- Phase 11: dashboard ---
+streamlit==1.41.1
+
+# --- Tests ---
+pytest==8.3.4

@@ -20,6 +20,7 @@ from telegram.ext import (
 )
 
 from ..core import config, redact, store
+from ..helpers import scam
 from ..router import router
 from ..understand import language, ocr, speech
 from ..understand.message import Message
@@ -54,10 +55,13 @@ async def _echo_message(update: Update, msg: Message) -> None:
     except Exception:
         pass
 
-    reply = (
-        f"{M.READ_PREFIX}\n{msg.text}\n\n"
-        f"{M.routed_line(result.type, result.reason)}"
-    )
+    # Dispatch to the right helper. (More helpers are added in later phases.)
+    if result.type == "scam":
+        verdict = scam.analyze(msg.text, msg.redaction_flags, msg.language)
+        reply = f"{M.READ_PREFIX}\n{msg.text}\n\n{M.scam_reply(verdict, msg.language)}"
+    else:
+        reply = f"{M.READ_PREFIX}\n{msg.text}\n\n{M.routed_line(result.type, result.reason)}"
+
     await update.message.reply_text(reply)
 
 

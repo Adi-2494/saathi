@@ -311,3 +311,80 @@ In Telegram, send a message/photo → the bot now also says "This looks like: �
                                (next: helpers — scam, bill, medicine, fact-check)
 ```
 
+---
+
+## ✅ Phase 4 complete – explained simply
+
+**What we built**
+The first real **helper**: the scam checker. When the router says a message is a scam, this helper studies it and gives a clear **risk colour** — 🟢 okay, 🟡 careful, 🔴 dangerous — with **simple reasons** and **what to do**, always ending with "Report at cybercrime.gov.in or call 1930." It works in two layers: fast rules find concrete danger signs (urgency, threats, fake-looking website addresses, OTP/PIN requests, personal UPI IDs, prize/fee bait, remote-access apps), then Claude (sonnet) gives a careful verdict. The two are combined so that when the rules see something clearly dangerous, the warning is never softened.
+
+**How it works (step by step)**
+1. The redacted text comes in (links are already defanged, e.g. `sbi-kyc[.]xyz`).
+2. `detect_signals()` lists the danger signs it finds. **We never open links** — only read the domain text.
+3. `rule_risk()` turns those signs into a risk level (e.g. a remote-access app → high; two signs → medium).
+4. Claude (sonnet) reads the text + the signs and returns JSON: risk, scam type, reasons, what-to-do.
+5. `_combine()` takes the **higher** risk when the rules are strong; otherwise trusts Claude. Both are recorded.
+6. The bot replies with the colour, the reasons, the steps, and the reporting line — in the user's language.
+
+**Real-life analogy**
+It's like a **smoke detector plus a fire officer**. The smoke detector (rules) reacts instantly to obvious danger — smoke, heat, a gas smell — and will always sound if those are present. The fire officer (Claude) looks at the whole scene and gives a considered judgement. You trust the louder of the two: if the detector is blaring, you don't wait. And the helper always hands you the emergency number.
+
+**Technologies used and why**
+
+| Technology | What it is (simple words) | Why we used it here |
+|---|---|---|
+| Regular expressions (`re`) | Pattern matching | Spot urgency/threat/OTP/prize words and fake domains |
+| Claude sonnet (via `llm.py`) | The higher-quality AI model | A careful risk verdict + kind, simple advice |
+| Risk scale (none<low<medium<high) | A simple ranking | Lets us "take the higher risk" safely |
+| `dataclass` (`ScamResult`) | A labelled container | Carries final risk + rule risk + AI risk + reasons |
+
+**Why sonnet here (not haiku):** scam judgement and the wording of advice to a worried elderly user need quality, so the planner uses the stronger model for this step (routing stayed on the cheaper haiku).
+
+**Files created or changed**
+- `src/helpers/scam.py` — `detect_signals()`, `rule_risk()`, `_combine()`, `analyze()`.
+- `src/bot/messages_hi_en.py` — **changed**: risk headers, the report line, and `scam_reply()`.
+- `src/bot/handlers.py` — **changed**: when routed as scam, run `scam.analyze()` and reply with the risk.
+- `tests/test_scam_rules.py` — 18 tests for the scam rules (no Claude calls), including false-alarm guards for genuine messages.
+- `scripts/scam_demo.py` — runs 5 scam + 5 normal messages so you can see 🔴/🟡/🟢.
+
+**What I already verified for you** ✅ 18/18 scam-rule tests pass (42/42 total) · Checkpoint 4 demo: 5/5 scams 🔴, 5/5 normal 🟢 · "take the higher risk" works · falls back to rules safely when Claude is unavailable (never crashes) · the reply always has the risk emoji and the 1930 reporting line · a clearly normal message stays 🟢.
+
+**How to test it yourself**
+Run the scam rule tests:
+```bash
+cd /Users/apple/security && source venv/bin/activate && python -m pytest tests/test_scam_rules.py -q
+```
+Expect: `18 passed`.
+
+See the scam helper judge 5 scams and 5 normal messages (uses a little Claude usage — this is the Checkpoint-4 test):
+```bash
+cd /Users/apple/security && source venv/bin/activate && python -m scripts.scam_demo
+```
+Expect: the 5 scam lines show 🔴 or 🟡; the 5 normal lines show 🟢.
+
+In Telegram, forward a scam-looking message → the bot now replies with a 🔴/🟡 risk, reasons, what to do, and the reporting line.
+
+**Workflow diagram (so far)**
+```
+ USER ─ text/photo/voice ─► understand ─► redact ─► Message ─► ROUTER
+                                                                  │
+                            ┌─────────────────────────────────────┼─────────┐
+                            ▼ (scam)                               ▼ (other types)
+                 ┌──── SCAM HELPER (scam.py) ────┐          generic "This looks like"
+                 │  detect_signals() (rules)      │  ← NEW   (bill/medicine/factcheck
+                 │  rule_risk()  🟢🟡🔴           │  ← NEW    helpers come next)
+                 │        +                        │
+                 │  Claude sonnet verdict (JSON)   │  ← NEW
+                 │  _combine(): take higher risk   │  ← NEW
+                 └───────────────┬─────────────────┘
+                                 ▼
+             reply: risk colour + reasons + what to do + "Report: 1930 / cybercrime.gov.in"   ← NEW
+   (stored in SQLite along the way)
+```
+
+**Lesson learned during the checkpoint (good interview story)**
+The first demo run gave two **false alarms** (🟡 on genuine messages):
+1. *"Your order will be delivered **today**"* — the urgency rule treated the bare word "today" as pressure. Fix: only deadline phrasings count ("by today", "today itself", "aaj hi").
+2. *"Rs 2,000 debited … via UPI"* — Claude said "low" because the prompt never defined the risk levels. Fix: the prompt now spells out what none / low / medium / high mean.
+After the fix: 5/5 scams 🔴, 5/5 normal 🟢. Takeaway: **false alarms matter as much as catching scams** — an elderly user who is warned about every bank alert stops trusting the bot.
+

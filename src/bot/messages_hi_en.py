@@ -72,3 +72,46 @@ def routed_line(type_key: str, reason: str) -> str:
     label = TYPE_LABELS.get(type_key, type_key)
     why = f" — {reason}" if reason else ""
     return f"🔎 यह लगता है / This looks like: {label}{why}"
+
+
+# --- Scam helper replies (Phase 4) ---
+# Emoji + bilingual headline for each risk level.
+SCAM_RISK_HEADER = {
+    "high":   "🔴 बहुत ख़तरनाक — यह धोखाधड़ी लगती है / HIGH RISK — this looks like a scam",
+    "medium": "🟡 सावधान — यह संदिग्ध है / BE CAREFUL — this looks suspicious",
+    "low":    "🟡 थोड़ा संदिग्ध / Slightly suspicious",
+    "none":   "🟢 ठीक लगता है / Looks okay",
+}
+
+# Always shown for scams (planner rule 1.5 / Phase 4).
+SCAM_REPORT = (
+    "🚨 शिकायत करें: cybercrime.gov.in पर या 1930 पर कॉल करें।\n"
+    "Report at cybercrime.gov.in or call 1930."
+)
+
+# Safe fallback advice if Claude gives no steps.
+SCAM_DEFAULT_ACTIONS = [
+    "कोई लिंक न खोलें, OTP/PIN किसी को न बताएँ, पैसे न भेजें। "
+    "Do not open links, do not share OTP/PIN, do not send money.",
+    "किसी परिवार के सदस्य से पूछें। Ask a family member before doing anything.",
+]
+
+
+def scam_reply(result, language: str = "en") -> str:
+    """Build the full scam message: risk headline + reasons + what to do + report line."""
+    header = SCAM_RISK_HEADER.get(result.risk, SCAM_RISK_HEADER["medium"])
+    lines = [header, ""]
+
+    if result.reasons:
+        lines.append("क्यों / Why:")
+        lines += [f"• {r}" for r in result.reasons]
+        lines.append("")
+
+    actions = result.what_to_do or SCAM_DEFAULT_ACTIONS
+    lines.append("क्या करें / What to do:")
+    lines += [f"✅ {a}" for a in actions]
+    lines.append("")
+
+    # The reporting line is always shown for a scam check.
+    lines.append(SCAM_REPORT)
+    return "\n".join(lines)

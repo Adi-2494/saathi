@@ -184,7 +184,10 @@ def _unwrap_claude_envelope(stdout: str) -> str | None:
 
 def _call_claude_code(prompt: str, model: str, _retry: bool = True) -> str | None:
     """Run Claude Code headless once (with ONE retry). Returns the answer text or None."""
-    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json"]
+    # Speed: we only need a plain text answer, so start Claude Code with no tools,
+    # no MCP servers and no saved session (~25% faster per call).
+    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "json",
+           "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
     try:
         proc = subprocess.run(
             cmd,

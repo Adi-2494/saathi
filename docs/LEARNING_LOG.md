@@ -388,3 +388,28 @@ The first demo run gave two **false alarms** (🟡 on genuine messages):
 2. *"Rs 2,000 debited … via UPI"* — Claude said "low" because the prompt never defined the risk levels. Fix: the prompt now spells out what none / low / medium / high mean.
 After the fix: 5/5 scams 🔴, 5/5 normal 🟢. Takeaway: **false alarms matter as much as catching scams** — an elderly user who is warned about every bank alert stops trusting the bot.
 
+
+---
+
+## 🔧 Fix after live testing (Phase 4): speed + false alarms
+
+**What Aditi saw in Telegram:** replies were slow, and almost every message that *sounded* urgent got "🟡 Slightly suspicious".
+
+**Why it happened**
+1. **False alarms:** the router sent a message to the scam checker when *any two* signal groups fired — but "urgent / now / today" and "click / update / confirm" are everyday words ("Please confirm today if you are coming for dinner"). The threat list also matched "closed" (school closed) and "fine" (I am fine). Then "low" risk was shown as 🟡.
+2. **Slowness:** every Claude call (`claude -p`) takes 5–10 s, and the bot ran it *inside* the message handler, which froze the whole bot — no "typing…", no other messages — until Claude answered.
+
+**What we changed**
+| Fix | Where |
+|---|---|
+| Urgency / click-words only count **together with a real scam sign** (KYC, OTP, prize, fee, remote app, account threat) | `router.py` (`_WEAK_GROUPS`), `scam.py` (`_WEAK_SIGNALS`) |
+| "closed" / "fine" removed as threats; only "account closed", "pay fine" count | `router.py`, `scam.py` |
+| Claude is told: *"Urgency alone does NOT make a message risky"* | `scam.py` prompt |
+| "low" risk shown as 🟢 "Mostly okay — just stay alert" (nothing risky is asked for) | `messages_hi_en.py` |
+| Claude runs in a background thread; the user instantly sees "🔍 Checking, please wait…", which is then replaced by the answer | `handlers.py` (`asyncio.to_thread`, `edit_text`) |
+| Several messages are handled at once | `main.py` (`concurrent_updates`) |
+| Claude Code starts with no tools / MCP / session → ~25% faster per call | `llm.py` |
+
+**Result:** 7/7 urgent-but-genuine messages → 🟢; real scams still 🔴/🟡; 48 tests pass.
+
+**Interview takeaway:** *perceived* speed matters as much as real speed — an instant "Checking…" message makes a 8-second answer feel fine, while silence makes it feel broken. And keyword rules must separate **weak** signals (common in genuine messages) from **strong** ones.

@@ -61,15 +61,21 @@ _DATE = re.compile(
 _SCAM_GROUPS = {
     "kyc": re.compile(r"\b(kyc|के?वाईसी)\b", re.IGNORECASE),
     "urgency": re.compile(r"\b(urgent|immediately|today|now|turant|jaldi|तुरंत|जल्दी)\b", re.IGNORECASE),
+    # Bare "closed"/"fine" are NOT threats ("school closed today", "I am fine");
+    # only account-closing phrasings count.
     "threat": re.compile(
-        r"\b(block(ed)?|suspend(ed)?|deactivat\w*|clos(e|ed|ing)|arrest|police|"
-        r"fine|penalty|court|गिरफ्तार|बंद|ब्लॉक)\b", re.IGNORECASE),
+        r"\b(block(ed)?|suspend(ed)?|deactivat\w*|account (is |will be )?clos(ed|ing)|"
+        r"arrest|police|penalty|court|गिरफ्तार|ब्लॉक)\b", re.IGNORECASE),
     "action_link": re.compile(r"\b(click|link|verify|update|confirm|लिंक|सत्यापित)\b", re.IGNORECASE),
     "otp": re.compile(r"\b(otp|pin|cvv|password|ओटीपी|पासवर्ड)\b", re.IGNORECASE),
     "prize": re.compile(r"\b(lottery|prize|won|winner|lucky|reward|kbc|ईनाम|लॉटरी|इनाम)\b", re.IGNORECASE),
     "money": re.compile(r"\b(processing fee|advance|deposit|refund|customs|parcel|courier|fee)\b", re.IGNORECASE),
     "remote": re.compile(r"\b(anydesk|teamviewer|quicksupport|remote access)\b", re.IGNORECASE),
 }
+
+
+# Groups that are common in genuine messages; they only count alongside a strong one.
+_WEAK_GROUPS = {"urgency", "action_link"}
 
 
 def route_by_rules(msg: Message) -> Optional[RouteResult]:
@@ -100,7 +106,11 @@ def route_by_rules(msg: Message) -> Optional[RouteResult]:
 
     if "remote" in groups_hit:  # remote-access app mention is a strong single signal
         return RouteResult("scam", 0.80, "rule", "mentions a remote-access app")
-    if len(groups_hit) >= 2:
+    # Urgency and "click/update/confirm" words are everywhere in genuine family
+    # messages ("call me now", "please confirm today"), so they never route to
+    # scam on their own: at least one real scam group must be present too.
+    strong_hit = groups_hit - _WEAK_GROUPS
+    if len(groups_hit) >= 2 and strong_hit:
         conf = min(0.60 + 0.08 * (len(groups_hit) - 2), 0.90)
         return RouteResult("scam", round(conf, 2), "rule",
                            "scam signals: " + ", ".join(sorted(groups_hit)))

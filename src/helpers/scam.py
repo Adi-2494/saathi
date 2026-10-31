@@ -42,9 +42,12 @@ class ScamResult:
 _URGENCY = re.compile(r"\b(urgent|immediately|right now|within \d+ ?(hours?|minutes?)|"
                       r"(by|before|within) today|today itself|aaj hi|"
                       r"last (date|day)|turant|jaldi|तुरंत|जल्दी|अभी)\b", re.IGNORECASE)
-_THREAT = re.compile(r"\b(block(ed)?|suspend(ed)?|deactivat\w*|disconnect\w*|clos(e|ed|ing)|"
-                     r"arrest|police|cbi|court|legal action|fine|penalty|"
-                     r"गिरफ्तार|बंद|ब्लॉक|कानूनी)\b", re.IGNORECASE)
+# Bare "closed"/"fine"/"बंद" are NOT threats ("school closed today", "I am fine");
+# only account-closing phrasings and real penalties count.
+_THREAT = re.compile(r"\b(block(ed)?|suspend(ed)?|deactivat\w*|disconnect\w*|"
+                     r"account (is |will be )?clos(ed|ing)|"
+                     r"arrest|police|cbi|court|legal action|pay (a )?fine|penalty|"
+                     r"गिरफ्तार|ब्लॉक|कानूनी)\b", re.IGNORECASE)
 _MONEY = re.compile(r"\b(processing fee|registration fee|advance|deposit|pay .*(fee|charge)|"
                     r"send (money|rs|inr|₹)|transfer (money|funds)|gst charge|refund)\b", re.IGNORECASE)
 _OTP = re.compile(r"\b(otp|o\.?t\.?p|one[ -]?time[ -]?password|pin|cvv|password|"
@@ -116,9 +119,18 @@ def detect_signals(text: str, flags: dict | None = None) -> List[Tuple[str, str]
     return out
 
 
+# Signals that also appear in genuine messages; alone they mean "low" at most.
+_WEAK_SIGNALS = {"urgency", "has_link"}
+
+
 def rule_risk(signals: List[Tuple[str, str]]) -> str:
     """Turn the signal list into a risk level using fixed, explainable rules."""
     codes = {c for c, _ in signals}
+
+    # Urgency / a plain link alone are common in genuine messages ("call me
+    # now"), so on their own they can never push the risk above "low".
+    if codes and codes <= _WEAK_SIGNALS:
+        return "low"
 
     # Single very strong signals -> high.
     if "remote_app" in codes or "otp_request" in codes:
@@ -152,7 +164,8 @@ def _build_prompt(text: str, signals: List[Tuple[str, str]], lang: str) -> str:
         # notifications "low" (which shows as 🟡 and causes false alarms).
         "Risk scale:\n"
         "- none: a routine genuine message (greeting, delivery update, appointment, "
-        "bank debit/credit alert) that asks for nothing risky.\n"
+        "bank debit/credit alert, family asking to call or come home) that asks for "
+        "nothing risky. Urgency alone does NOT make a message risky.\n"
         "- low: mildly unusual, but asks for no money, OTP, link click or app install.\n"
         "- medium: suspicious; asks for some risky action or shows some scam signs.\n"
         "- high: clear scam pattern (threats, fees, OTP/PIN, fake links, remote apps).\n\n"

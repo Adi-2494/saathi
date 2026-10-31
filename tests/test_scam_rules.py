@@ -94,3 +94,20 @@ def test_deadline_today_is_urgency():
 def test_genuine_bank_alert_is_none():
     sig = detect_signals("Rs 2,000 debited from your account via UPI. Balance Rs 15,340.")
     assert rule_risk(sig) == "none"
+
+
+# --- urgent-but-genuine family messages (false-alarm guards) ---
+def test_urgency_alone_is_at_most_low():
+    assert rule_risk(detect_signals("Mummy, come home right now, guests have arrived!")) == "low"
+
+
+def test_school_closed_is_not_a_threat():
+    assert "threat" not in _codes("Urgent: school will remain closed today due to rain")
+
+
+def test_im_fine_is_not_a_threat():
+    assert "threat" not in _codes("Don't worry, I am fine")
+
+
+def test_account_closed_is_a_threat():
+    assert "threat" in _codes("Your account will be closed today")

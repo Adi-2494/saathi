@@ -9,7 +9,7 @@ These are GENERIC demo inputs, not golden-set data.
 from src.core import redact
 from src.helpers import scam
 
-EMOJI = {"high": "🔴", "medium": "🟡", "low": "🟡", "none": "🟢"}
+EMOJI = {"high": "🔴", "medium": "🟡", "low": "🟢", "none": "🟢"}
 
 SCAMS = [
     "SBI: Your KYC is blocked. Verify now at http://sbi-kyc-update.xyz or account closes today.",

@@ -70,3 +70,12 @@ def test_bank_debit_alert_is_not_rule_scam():
 def test_single_kyc_word_defers_to_llm():
     # One weak signal only -> let Claude judge (could be a real bank reminder).
     assert route_by_rules(_msg("Please complete your KYC at the branch")) is None
+
+
+# --- everyday urgency words alone must not route to scam ---
+def test_urgent_family_message_defers_to_llm():
+    assert route_by_rules(_msg("Please confirm today if you are coming for dinner")) is None
+
+
+def test_school_closed_defers_to_llm():
+    assert route_by_rules(_msg("Urgent: school will remain closed today due to rain")) is None

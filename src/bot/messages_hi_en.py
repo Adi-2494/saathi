@@ -24,11 +24,30 @@ CONSENT = (
     "Type /agree to continue. 🙏"
 )
 
-# Shown after the user agrees.
-AGREED = (
-    "✅ धन्यवाद! अब आप मुझे कोई भी मैसेज, फोटो या वॉइस नोट भेज सकते हैं।\n"
+# What the user can do — shown after /agree and on /help, so they always
+# know the next step (a silent or one-line reply feels like the bot is broken).
+HELP = (
+    "📋 आप मुझे यह भेज सकते हैं:\n"
+    "1️⃣ कोई शक वाला मैसेज (बैंक, KYC, लॉटरी, पुलिस) — मैं बताऊँगा कि यह धोखाधड़ी है या नहीं 🔴🟡🟢\n"
+    "2️⃣ WhatsApp पर आई कोई खबर — मैं जाँचूँगा कि यह सच है या झूठ\n"
+    "3️⃣ बिल या सरकारी पत्र की फोटो — मैं रकम और आख़िरी तारीख बताऊँगा\n"
+    "4️⃣ दवाई के पत्ते की फोटो — मैं दवाई का नाम पढ़कर बताऊँगा\n"
+    "🎤 आप हिंदी या अंग्रेज़ी में वॉइस नोट भी भेज सकते हैं।\n\n"
+    "👉 बस मैसेज फॉरवर्ड करें, फोटो भेजें या बोलकर भेजें।\n"
     "— — — — —\n"
-    "✅ Thank you! You can now forward me any message, photo or voice note."
+    "📋 You can send me:\n"
+    "1️⃣ A suspicious message (bank, KYC, lottery, police) — I'll tell you if it's a scam 🔴🟡🟢\n"
+    "2️⃣ A news forward from WhatsApp — I'll check if it's true or fake\n"
+    "3️⃣ A photo of a bill or letter — I'll tell you the amount and due date\n"
+    "4️⃣ A photo of a medicine strip — I'll read the medicine name\n"
+    "🎤 You can also send a voice note in Hindi or English.\n\n"
+    "👉 Just forward the message, send a photo, or speak.\n"
+    "Type /help any time to see this list again."
+)
+
+# Shown after the user agrees: thanks + the list of what they can do.
+AGREED = (
+    "✅ धन्यवाद! आपकी सहमति मिल गई। / Thank you! You're all set.\n\n" + HELP
 )
 
 # Generic safe error — the bot must never crash; it says this instead.
@@ -42,6 +61,9 @@ PLEASE_AGREE = (
     "कृपया पहले /start पढ़ें और /agree टाइप करें। 🙏\n"
     "Please read /start first and type /agree. 🙏"
 )
+
+# Shown instantly while Claude is checking; replaced by the real answer.
+CHECKING = "🔍 जाँच रहा हूँ, कृपया थोड़ा रुकें… / Checking, please wait…"
 
 # Prefix for the "I read this" echo (Phase 2). The actual text follows.
 READ_PREFIX = "📖 मैंने यह पढ़ा / I read:"
@@ -79,7 +101,9 @@ def routed_line(type_key: str, reason: str) -> str:
 SCAM_RISK_HEADER = {
     "high":   "🔴 बहुत ख़तरनाक — यह धोखाधड़ी लगती है / HIGH RISK — this looks like a scam",
     "medium": "🟡 सावधान — यह संदिग्ध है / BE CAREFUL — this looks suspicious",
-    "low":    "🟡 थोड़ा संदिग्ध / Slightly suspicious",
+    # "low" = nothing risky is asked for (no money/OTP/link/app), so it is shown
+    # green; a yellow warning here caused false alarms on genuine messages.
+    "low":    "🟢 ज़्यादातर ठीक लगता है, बस सतर्क रहें / Mostly okay — just stay alert",
     "none":   "🟢 ठीक लगता है / Looks okay",
 }
 
@@ -112,6 +136,8 @@ def scam_reply(result, language: str = "en") -> str:
     lines += [f"✅ {a}" for a in actions]
     lines.append("")
 
-    # The reporting line is always shown for a scam check.
-    lines.append(SCAM_REPORT)
-    return "\n".join(lines)
+    # The reporting line is only for messages that really look like scams;
+    # on a 🟢 message it would wrongly suggest something bad happened.
+    if result.risk in ("medium", "high"):
+        lines.append(SCAM_REPORT)
+    return "\n".join(lines).rstrip()

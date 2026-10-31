@@ -38,7 +38,38 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
                route_reason  TEXT
            )"""
     )
+    # Consent survives bot restarts: a user who agreed once must not be asked
+    # to type /agree again every time the bot is restarted.
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS consents (
+               user_id     INTEGER PRIMARY KEY,
+               agreed_at   REAL
+           )"""
+    )
     conn.commit()
+
+
+def save_consent(user_id: int) -> None:
+    """Record that this Telegram user agreed (idempotent)."""
+    conn = connect()
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO consents (user_id, agreed_at) VALUES (?, ?)",
+            (user_id, time.time()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def has_consent(user_id: int) -> bool:
+    """True if this Telegram user agreed at some point."""
+    conn = connect()
+    try:
+        row = conn.execute("SELECT 1 FROM consents WHERE user_id = ?", (user_id,)).fetchone()
+        return row is not None
+    finally:
+        conn.close()
 
 
 def save_routed(msg: Any, result: Any, user_id: Optional[int] = None) -> int:

@@ -18,3 +18,6 @@ class Message:
     file_path: Optional[str] = None            # local file for image/voice, else None
     raw_text: str = ""                         # text BEFORE redaction (never sent to Claude)
     redaction_flags: Dict[str, bool] = field(default_factory=dict)  # scam signals
+    # True when the user FORWARDED it from another chat: then it is always
+    # something to check, never the user talking to the bot.
+    is_forwarded: bool = False

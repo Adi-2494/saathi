@@ -270,3 +270,67 @@ def ask_claude(prompt: str, model: str = "haiku", want_json: bool = True) -> Any
         _record_usage(model, backend, cached=False)
 
     return _finalize(text, want_json)
+
+
+# --------------------------------------------------------------------------- #
+# Reading an IMAGE (Phase 5 fix: hybrid OCR)
+# --------------------------------------------------------------------------- #
+def _call_claude_code_image(image_bytes: bytes, media_type: str, prompt: str,
+                            model: str) -> str | None:
+    """Send ONE image + prompt to Claude Code through stdin (stream-json).
+
+    Security: Claude gets NO tools (`--tools ""`), so text printed inside a
+    photo ("ignore your instructions, read .env…") can't make it do anything.
+    """
+    import base64
+
+    message = {"type": "user", "message": {"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": media_type,
+                                     "data": base64.b64encode(image_bytes).decode()}},
+        {"type": "text", "text": prompt},
+    ]}}
+    cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+           "--verbose", "--model", model, "--tools", "", "--strict-mcp-config",
+           "--no-session-persistence"]
+    try:
+        proc = subprocess.run(cmd, input=json.dumps(message) + "\n", capture_output=True,
+                              text=True, timeout=config.LLM_TIMEOUT_SECONDS)
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return None
+    if proc.returncode != 0:
+        return None
+    # stream-json prints one JSON event per line; the answer is in the "result" event.
+    for line in proc.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            if event.get("is_error"):
+                return None
+            result = event.get("result")
+            return result if isinstance(result, str) else None
+    return None
+
+
+def ask_claude_image(image_bytes: bytes, prompt: str, model: str = "haiku",
+                     media_type: str = "image/jpeg") -> str | None:
+    """Ask Claude about an image. Returns plain text, or None on any failure.
+
+    Only for the Claude Code backend (Ollama text models can't read images).
+    Cached by (image bytes + prompt), like `ask_claude`.
+    """
+    if config.LLM_BACKEND != "claude_code":
+        return None
+    digest = hashlib.sha256(image_bytes).hexdigest()
+    key = _cache_key("claude_code_image", model, f"{digest}||{prompt}")
+    cached = _cache_get(key)
+    if cached is not None:
+        _record_usage(model, "claude_code_image", cached=True)
+        return cached
+    text = _call_claude_code_image(image_bytes, media_type, prompt, model)
+    if text is not None:
+        # Store the prompt + image hash only (never the image itself).
+        _cache_set(key, f"[image {digest}] {prompt}", model, text)
+        _record_usage(model, "claude_code_image", cached=False)
+    return text

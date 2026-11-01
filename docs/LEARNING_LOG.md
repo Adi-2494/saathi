@@ -413,3 +413,161 @@ After the fix: 5/5 scams 🔴, 5/5 normal 🟢. Takeaway: **false alarms matter 
 **Result:** 7/7 urgent-but-genuine messages → 🟢; real scams still 🔴/🟡; 48 tests pass.
 
 **Interview takeaway:** *perceived* speed matters as much as real speed — an instant "Checking…" message makes a 8-second answer feel fine, while silence makes it feel broken. And keyword rules must separate **weak** signals (common in genuine messages) from **strong** ones.
+
+---
+
+## ✅ Phase 5 complete – explained simply
+
+**What we built**
+The **bill / letter helper**. When someone sends a bill (a photo or typed text), the bot tells them in simple Hindi + English **what it is, how much to pay, and by when** — and then **reminds them 2 days before and on the due date** at 10 AM. Each reminder has two buttons: **"✅ Paid"** (stops the reminders) and **"⏰ Remind later"** (asks again in 4 hours, never at night).
+
+**How it works (step by step)**
+1. The photo is turned into text (OCR, Phase 2) and the router says "bill_or_letter" (Phase 3).
+2. **Rules** find every ₹ amount (₹1,850 · Rs. 2,340.50 · 1,23,456 · 1850/-) and every date in Indian formats (05/11/2026 is **5 November**, 05-11-26, 5 Nov 2026, November 5, 2026), and pick the ones labelled "Amount payable" / "Due date" / "देय राशि" / "अंतिम तिथि".
+3. **Claude (haiku)** reads the whole text and returns JSON: bill type, amount, due date, what to do.
+4. **We check Claude's answer in code:** its amount and date must **actually be written in the bill** — if Claude "invents" a number, we ignore it and use the rule value. Dates must be real (31/02 is rejected); amounts must be positive.
+5. The bill is saved in SQLite (`bills`) and the reminder times in `reminders`.
+6. Every 30 seconds a background job checks for reminders whose time has come and sends them — skipping bills already marked paid.
+
+**Real-life analogy**
+It's like a **helpful neighbour who reads your post**. They read the letter for you ("this is your electricity bill, ₹1,850, pay by 5 November"), write the date on the **calendar on your fridge** (the `reminders` table), and walk past every half hour to check the calendar. If you say "already paid", they cross it out; if you say "later", they come back in the afternoon — never at midnight. And they only tell you what's **written on the letter**; they never make up numbers.
+
+**Technologies used and why**
+
+| Technology | What it is (simple words) | Why we used it here |
+|---|---|---|
+| Regular expressions (`re`) | Pattern matching on text | Find ₹ amounts and Indian-format dates reliably, for free |
+| `datetime` + `zoneinfo` | Python's date/time tools with time zones | Real-date checks; reminders at 10 AM **India time** (`Asia/Kolkata`) |
+| Claude haiku (via `llm.py`) | The fast AI model | Understands messy OCR text and bill types; writes the simple "what to do" line |
+| SQLite tables `bills` + `reminders` | The bot's notebook on disk | Reminders **survive restarts**; Phase 7 (family alerts) and the dashboard will read them |
+| python-telegram-bot **JobQueue** (uses **APScheduler**) | A built-in timer that runs a task every N seconds | Checks for due reminders every 30 s |
+| Telegram **inline buttons** | Buttons under a message | One tap for "Paid" / "Remind later" — easy for elderly users |
+
+**Why reminders are in our own table, not only in APScheduler:** the planner suggested APScheduler with a SQLite job store. We used APScheduler (through Telegram's JobQueue) only as the **30-second timer**, and kept the reminders themselves in our own `reminders` table. That gives **one source of truth** that survives restarts, is easy to test, and that the family-alert rule ("bill due in 2 days and not paid → alert family", Phase 7) and the dashboard can query directly.
+
+**Safety choices**
+- The bot **never takes payments or opens payment links**; every bill reply ends with *"Pay only through the official app, website or office."*
+- Claude may only use numbers **written on the bill** (anti-hallucination check).
+- Only the person who sent the bill can press its buttons.
+- "Remind later" never lands between 9 PM and 8 AM.
+
+**Files created or changed**
+- `src/helpers/bill.py` — **new**: amount/date rules, Claude prompt, validation, `analyze()`.
+- `src/scheduler/reminders.py` — **new**: plan reminder times, save them, send due reminders, the Paid/Later buttons.
+- `src/core/store.py` — **changed**: `bills` and `reminders` tables + helper functions.
+- `src/core/config.py`, `.env.example` — **changed**: `TIMEZONE`, `REMINDER_HOUR`, `REMIND_LATER_HOURS`.
+- `src/bot/handlers.py` — **changed**: bills go to the bill helper; button handler; `/testreminder`; the 30-second reminder job; long OCR echo is shortened.
+- `src/bot/messages_hi_en.py` — **changed**: bill replies, reminder text, ₹ with Indian grouping (₹1,23,456).
+- `src/router/router.py` — **changed**: bank debit/credit alerts are "normal", not bills.
+- `requirements.txt` — **changed**: `python-telegram-bot[job-queue]`, `APScheduler==3.10.4`.
+- `tests/test_bill_parse.py` (18 tests) and `tests/test_reminders.py` (7 tests) — **new**, no Claude calls.
+
+**What I already verified for you** ✅ 76/76 tests pass · 3 bill-style texts (electricity, credit card, Hindi electricity) → correct amount, due date and type, with the **total** (not minimum) credit-card amount · a bank debit alert is now "normal" · reminder sent once and not repeated · "Paid" stops reminders · "Remind later" moves to 9 AM when it would land at night · another user can't press your buttons · a rendered bill image → OCR → ₹1,850, due 5 Nov 2026.
+
+**How to test it yourself**
+Run the bill and reminder tests:
+```bash
+cd /Users/apple/security && source venv/bin/activate && python -m pytest tests/test_bill_parse.py tests/test_reminders.py -q
+```
+Expect: `25 passed`.
+
+Start the bot:
+```bash
+cd /Users/apple/security && source venv/bin/activate && python -m src.bot.main
+```
+Then in Telegram:
+1. Send a **real bill photo** (names/account numbers blacked out). Expect: type, amount, due date, "I'll remind you on …", and the two buttons.
+2. Send `/testreminder`. Expect: within about 1–1.5 minutes, a reminder with the two buttons arrives.
+3. Tap **⏰ Remind later** → "OK, I'll remind you again at …". Tap **✅ Paid** on another → "marked as paid".
+
+**Workflow diagram (so far)**
+```
+ USER ─ text/photo/voice ─► understand (OCR / speech) ─► redact ─► Message ─► ROUTER
+                                                                               │
+          ┌──────────────────────────────┬─────────────────────────────────────┼──────────────┐
+          ▼ (scam)                       ▼ (bill_or_letter)                     ▼ (other types)
+   SCAM HELPER                   BILL HELPER (bill.py)              ← NEW     "This looks like…"
+   rules + Claude sonnet         rules: ₹ amounts + Indian dates    ← NEW     (medicine, fact-check
+   🟢🟡🔴 + 1930 line             Claude haiku JSON                  ← NEW      come next)
+                                 check: Claude's numbers in text?   ← NEW
+                                          │
+                                          ▼
+                                 SQLite: bills + reminders          ← NEW
+                                          │
+                          every 30 s: JobQueue (APScheduler)        ← NEW
+                                          ▼
+                          ⏰ Reminder  [✅ Paid] [⏰ Remind later]   ← NEW
+```
+
+---
+
+## 🔧 Fix after live testing (Phase 5): conversation, receipts, less noise
+
+**What Aditi saw in Telegram**
+1. She sent a **restaurant receipt** (already paid). The bot treated it like an unpaid bill and added a hint containing *"Electricity bill Rs 1850 due 05/11/2026"* — confusing, unrelated information.
+2. She then typed *"Why are you giving me extra information"* — and the bot "checked" it like a forwarded message (*"This looks like: a normal message"*) instead of answering her.
+3. Every reply repeated her own text back ("I read: …").
+
+**What we changed**
+| Fix | How | Where |
+|---|---|---|
+| The bot can **talk** | New route type **`chat`**: greetings / thanks / "ok" are caught by rules instantly; questions, follow-ups and complaints are recognised by Claude, which is now told **what the bot said just before** | `router.py` |
+| Answers follow-ups | New **chat helper**: Claude haiku gets the last few turns, replies in 1–3 short sentences in the user's language | `src/helpers/chat.py` |
+| Chat keeps the safety rules | Prompt repeats them: never OTP/links/payments; "already shared OTP" → *call 1930 and your bank now*; no medicine doses; no self-made fact-check verdicts | `chat.py` |
+| "I got this message…, is it true?" is still **checked**, not chatted | Router rule: a described/pasted *received* message is classified by that message | `router.py` |
+| Forwarded messages are **always checked** | Telegram's `forward_origin` → `is_forwarded`; never routed to chat | `message.py`, `handlers.py`, `router.py` |
+| Receipts | New doc type **`receipt`** → *"This is a receipt (already paid) — ₹484. Nothing to do."*; no reminders; reads "Sub Total" / "Grand Total" | `bill.py`, `messages_hi_en.py` |
+| No confusing example | Missing due date → just *"No due date found, so no reminder was set."* | `messages_hi_en.py` |
+| Less noise | "I read: …" only for **voice notes** (to confirm what was heard) — not for typed text or messy photo OCR | `handlers.py` |
+
+**Verified with a real 10-message conversation:** greeting → SBI scam 🔴 → "why is it a scam?" (answered from the previous check) → "what should I do now?" → "I already shared the OTP" (→ call 1930 + bank now) → receipt (→ nothing to do) → complaint (→ apology) → "Who are you?" → Hinglish KBC lottery question (→ checked as scam 🔴, advice in Hinglish) → "thanks beta" (→ friendly Hinglish reply). 87 tests pass.
+
+**Interview takeaway:** a safety assistant must first understand **intent** — *"is the user asking me to check something, or talking to me?"* — before it decides **what kind of content** it is. And conversational replies must carry the **same safety rules** as the checks, or a friendly chat could undo a scam warning.
+
+---
+
+## 🔧 Fix after live testing: slow "hi", misread receipt photos → hybrid OCR with masking
+
+**What Aditi saw:** "hi" took ~7 s. A receipt photo was first answered as if she had said "thank you", then read with the wrong amount.
+
+**Why**
+1. "hi" was recognised by a rule — but the reply was still written by Claude (one ~5–7 s call).
+2. Tesseract only read **"Thankyou"** (the receipt footer) from the first photo, and the router treated that as chat.
+3. On the next photo Tesseract misread *"Sub Total 464.00"* as *"454. 00"* and missed *"Grand Total 487.00"*. Causes: a fixed black/white threshold erased faint thermal print, Hindi+English mode added junk on an English receipt, and the receipt was **tilted** on a busy background.
+
+**What we changed**
+| Fix | Where |
+|---|---|
+| "hi / thanks / ok / bye" → **instant fixed replies**, no Claude call (7 s → under 1 s) | `router.simple_chat_kind`, `messages_hi_en.SIMPLE_CHAT`, `handlers.py` |
+| A **photo is never chat** | `router.route` |
+| Photo + bill/receipt words + money number ("487.00") → bill **by rule** (saves one Claude call) | `router.py` (`_MONEY_NUMBER`, `_RECEIPT_WORDS` — photos only) |
+| Better Tesseract: grayscale + contrast stretch (no fixed threshold), tries English and English+Hindi, keeps the more confident | `ocr.py` |
+| **Hybrid OCR (Aditi's choice):** if Tesseract's confidence < 85, Claude reads the photo — but only a copy with **personal data blacked out** | `ocr.py`, `llm.ask_claude_image` |
+| Claude reads the image with **no tools at all** (image sent through stdin), so text printed in a photo can't make it do anything | `llm.py` |
+| Switch: `VISION_OCR=off` in `.env` → Tesseract only, fully offline | `config.py`, `.env.example` |
+
+**How the masking works:** Tesseract returns every word with its position. We black out words that look personal — 6+ digit numbers (phone, account, consumer, PIN; but **not** dates or amounts like 487.00), runs of 4-digit groups (Aadhaar / card), emails and UPI IDs, PAN, and everything after "Name:", "Address:", "Mr.", "नाम", "पता". Claude is also told to write `[NAME]`, `[ADDRESS]`, `[NUMBER]` for any personal detail, and its text goes through `redact.py` again.
+
+**Honest limitation:** masking only hides what Tesseract can find. If Tesseract can't read a number at all (it happened with the shop's phone number on the most tilted photo), that number is still visible in the image Claude sees — Claude then replaces it with `[NUMBER]` in its text. For the PhD/golden set, keep blacking out personal data by hand before photos are collected.
+
+**Results on Aditi's 3 real receipt photos:** before → "Thankyou" / ₹454 / missing total; after → **all 3: "receipt (already paid) — ₹487"** (~12 s per photo). A clean scanned bill stays fully offline (Tesseract confidence 95). 96 tests pass.
+
+**Interview takeaway:** *confidence scores are a routing signal* — use the cheap, private tool when it's sure, and escalate to the stronger tool only when it isn't, after removing what the stronger tool doesn't need to see (**data minimisation**).
+
+---
+
+## 🔧 Fix after live testing: ice-cream receipt → "medicine", and corrections
+
+**What Aditi saw:** an ice-cream **tax invoice** photo was answered as a **medicine**; her reply *"It's the icecream bill"* was then treated as a brand-new bill.
+
+**Why:** the medicine rule fired on any photo with a dose-like unit — and *"MOCHA BROWNIE FUDGE **150 ML** SCOOP"* matched `ml`. And the bot had no idea that a short reply can be **about the previous item**.
+
+**What we changed**
+| Fix | Where |
+|---|---|
+| Receipt/bill photo rule runs **before** the medicine rule | `router.py` |
+| Medicine needs real evidence: **mg / mcg / IU**, or tablet / capsule / syrup / IP / USP. Not `ml`, `g`, "cream" (ice cream!) or "cap" | `router.py` (`_DOSAGE`, `_MED_WORDS`) |
+| The router sees the start of the user's **previous item** and returns `about_previous` when the user corrects it (*"it's a bill"*, *"yeh dawai nahi hai"*) or asks *"analyse it"* → the bot **re-checks that item** as the corrected type and says *"OK, I checked your previous item again"* | `router.py`, `handlers.py` (`last_item`, `_dispatch`) |
+| Only typed/spoken messages can be "about the previous item"; photos and forwards are always new content | `router.route` |
+
+**Verified:** ice-cream photo → *receipt (already paid) — ₹126*; *"It's the icecream bill"* and *"Analyse it"* → previous photo re-checked → ₹126; *"Who made you?"* → normal chat. 102 tests pass.

@@ -42,6 +42,18 @@ _db = os.getenv("DB_PATH", "saathi.db")
 DB_PATH: Path = Path(_db) if os.path.isabs(_db) else (ROOT / _db)
 
 
+# --- Photos: hybrid OCR ---
+# "on": if Tesseract is unsure, Claude reads a copy of the photo with personal
+# data blacked out. "off": Tesseract only (fully offline).
+VISION_OCR: bool = os.getenv("VISION_OCR", "on").lower() in ("1", "on", "true", "yes")
+
+# --- Reminders (Phase 5) ---
+# All reminder times are in the user's local time (India by default).
+TIMEZONE: str = os.getenv("TIMEZONE", "Asia/Kolkata")
+REMINDER_HOUR: int = int(os.getenv("REMINDER_HOUR", "10"))          # 10 AM reminders
+REMIND_LATER_HOURS: int = int(os.getenv("REMIND_LATER_HOURS", "4"))  # "⏰ Remind later"
+
+
 def is_configured() -> bool:
     """True when the bot token is present. Used to fail early with a clear message."""
     return bool(TELEGRAM_BOT_TOKEN)

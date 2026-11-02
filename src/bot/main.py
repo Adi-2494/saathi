@@ -7,10 +7,27 @@ from __future__ import annotations
 
 import logging
 
-from telegram.ext import ApplicationBuilder
+from telegram import BotCommand
+from telegram.ext import Application, ApplicationBuilder
 
 from src.bot import handlers
 from src.core import config
+
+
+# Shown in Telegram's "/" menu, so users can tap a command instead of typing it.
+_MENU = [
+    BotCommand("help", "मैं क्या कर सकता हूँ / What I can do"),
+    BotCommand("addmed", "दवा जोड़ें / Add a medicine"),
+    BotCommand("meds", "आपकी दवाइयाँ / Your medicines"),
+    BotCommand("cancel", "रोकें / Stop"),
+]
+
+
+async def _set_menu(app: Application) -> None:
+    try:
+        await app.bot.set_my_commands(_MENU)
+    except Exception:
+        logging.getLogger(__name__).warning("could not set the command menu", exc_info=True)
 
 
 def main() -> None:
@@ -32,6 +49,7 @@ def main() -> None:
     app = (ApplicationBuilder().token(config.TELEGRAM_BOT_TOKEN)
            .concurrent_updates(True)
            .connect_timeout(15).read_timeout(30).write_timeout(30)
+           .post_init(_set_menu)
            .build())
     handlers.register(app)
 

@@ -33,9 +33,11 @@ GOOD_CONF = 85
 MIN_WORDS = 8
 
 _VISION_PROMPT = (
-    "This is a photo of a document (bill, receipt, letter or medicine label). "
-    "Transcribe ONLY the printed text on the document, line by line, exactly as written. "
-    "Keep amounts, dates, company/shop names, item and medicine names. "
+    "This is a photo of a document (bill, receipt, letter, medicine label or prescription). "
+    "Transcribe ONLY the text on the document (printed or handwritten, e.g. a doctor's "
+    "prescription), line by line, exactly as written. "
+    "Keep amounts, dates, company/shop names, item and medicine names, and dosing "
+    "notes like 1-0-1, OD, BD, TDS, HS, SOS, after food, x 5 days. "
     "Replace any PERSON's name with [NAME], any home address with [ADDRESS], and any "
     "phone, account, consumer, card, Aadhaar or PAN number with [NUMBER]. "
     "Black boxes are hidden personal data: skip them. "
@@ -96,8 +98,8 @@ _EMAIL_OR_UPI = re.compile(r"\S+@\S+")
 _PAN = re.compile(r"^[A-Z]{5}\d{4}[A-Z]$")
 # After these labels, the rest of the line is personal (name / address).
 _PERSONAL_LABEL = re.compile(
-    r"^(name|customer|consumer|mr\.?|mrs\.?|ms\.?|shri|smt\.?|s/o|w/o|d/o|c/o|"
-    r"address|addr\.?|नाम|पता|श्री|श्रीमती)[:\-]?$", re.IGNORECASE)
+    r"^(name|customer|consumer|patient|pt\.?|mr\.?|mrs\.?|ms\.?|shri|smt\.?|s/o|w/o|d/o|c/o|"
+    r"address|addr\.?|नाम|पता|श्री|श्रीमती|मरीज़|मरीज|रोगी)[:\-]?$", re.IGNORECASE)
 
 
 def personal_word_indexes(data: dict) -> List[int]:
@@ -129,6 +131,13 @@ def personal_word_indexes(data: dict) -> List[int]:
         if len(run) >= 3:
             hide += run
     return sorted(set(hide))
+
+
+def masked_copy(path: str) -> bytes:
+    """The photo with personal data blacked out (runs Tesseract to find it)."""
+    img, scale = _prepare(path)
+    _, _, data = max((_tesseract(img, lang) for lang in ("eng", "eng+hin")), key=lambda r: r[1])
+    return masked_jpeg(path, data, scale)[0]
 
 
 def masked_jpeg(path: str, data: dict, scale: float) -> Tuple[bytes, int]:

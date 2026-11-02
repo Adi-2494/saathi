@@ -22,7 +22,8 @@ from typing import List, Optional
 from ..core import config, llm
 from ..understand.message import Message
 
-ALLOWED_TYPES = ("scam", "fake_news", "bill_or_letter", "medicine", "normal", "chat")
+ALLOWED_TYPES = ("scam", "fake_news", "bill_or_letter", "medicine", "prescription",
+                 "normal", "chat")
 
 
 @dataclass
@@ -59,6 +60,11 @@ _BILL_WORDS = re.compile(
 _MONEY_NUMBER = re.compile(r"\b\d[\d,]*\.\d{2}\b")
 # Extra receipt words, used ONLY for photos ("total" alone in a typed text is
 # common in scams: "you won a total of Rs 25 lakh").
+# Prescription signs: doctor's dosing notation, Rx, doctor / registration details.
+_RX_PATTERN = re.compile(r"\b[01½](?:\s*-\s*[01½]){2,3}\b")          # 1-0-1, 1-1-1-1
+_RX_FREQ = re.compile(r"\b(OD|BD|BID|TDS|TID|QID|HS|SOS)\b")           # case-sensitive
+_RX_MARKS = re.compile(r"(\bRx\b|℞|\bDr\.|reg(?:istration|d)?\.?\s*no|prescription|"
+                       r"\bx\s*\d+\s*days?\b|after\s+food|before\s+food)", re.IGNORECASE)
 _RECEIPT_WORDS = re.compile(r"(receipt|invoice|grand\s+total|sub\s*total|total)", re.IGNORECASE)
 _AMOUNT = re.compile(r"(?:₹|rs\.?|inr)\s*\d[\d,]*", re.IGNORECASE)
 _DATE = re.compile(
@@ -79,11 +85,15 @@ _SCAM_GROUPS = {
         r"arrest|police|penalty|court|गिरफ्तार|ब्लॉक)\b", re.IGNORECASE),
     "action_link": re.compile(r"\b(click|link|verify|update|confirm|लिंक|सत्यापित)\b", re.IGNORECASE),
     "otp": re.compile(r"\b(otp|pin|cvv|password|ओटीपी|पासवर्ड)\b", re.IGNORECASE),
-    "prize": re.compile(r"\b(lottery|prize|won|winner|lucky|reward|kbc|ईनाम|लॉटरी|इनाम)\b", re.IGNORECASE),
+    "prize": re.compile(r"\b(lottery|prize|won|winner|lucky|reward|kbc|jeete|jeeta|jeeti|"
+                        r"ईनाम|लॉटरी|इनाम|जीते|जीता)\b", re.IGNORECASE),
     "money": re.compile(r"\b(processing fee|advance|deposit|refund|customs|parcel|courier|fee)\b", re.IGNORECASE),
     "remote": re.compile(r"\b(anydesk|teamviewer|quicksupport|remote access)\b", re.IGNORECASE),
 }
 
+
+_BIG_MONEY = re.compile(r"(\b\d+\s*(lakh|lac|crore|cr)\b|लाख|करोड़|₹\s*\d|\brs\.?\s*\d)",
+                        re.IGNORECASE)
 
 # Groups that are common in genuine messages; they only count alongside a strong one.
 _WEAK_GROUPS = {"urgency", "action_link"}
@@ -140,6 +150,12 @@ def route_by_rules(msg: Message) -> Optional[RouteResult]:
             and (_BILL_WORDS.search(text) or _RECEIPT_WORDS.search(text))):
         return RouteResult("bill_or_letter", 0.80, "rule", "photo: billing words + amount")
 
+    # --- Prescription PHOTO (before medicine: prescriptions list medicines too) ---
+    if msg.input_type == "image":
+        rx_signs = sum(bool(rx.search(text)) for rx in (_RX_PATTERN, _RX_FREQ, _RX_MARKS))
+        if rx_signs >= 2 or _RX_PATTERN.search(text):
+            return RouteResult("prescription", 0.85, "rule", "photo: doctor's dosing notation")
+
     # --- Medicine ---
     has_dosage = bool(_DOSAGE.search(text))
     has_med_word = bool(_MED_WORDS.search(text))
@@ -161,6 +177,9 @@ def route_by_rules(msg: Message) -> Optional[RouteResult]:
     if flags.get("otp"):
         groups_hit.add("otp")
 
+    # "You won 25 lakh in KBC lottery": a prize plus a big amount is a classic scam.
+    if "prize" in groups_hit and _BIG_MONEY.search(text):
+        return RouteResult("scam", 0.80, "rule", "prize / lottery + money amount")
     if "remote" in groups_hit:  # remote-access app mention is a strong single signal
         return RouteResult("scam", 0.80, "rule", "mentions a remote-access app")
     # Urgency and "click/update/confirm" words are everywhere in genuine family
@@ -220,6 +239,7 @@ def _build_prompt(text: str, context: str = "", previous_item: str = "") -> str:
         "- bill_or_letter: a genuine bill, receipt, statement, or official letter "
         "(something to pay or act on by a date).\n"
         "- medicine: a medicine strip/box label.\n"
+        "- prescription: a doctor's prescription listing medicines and when to take them.\n"
         "- normal: a genuine, harmless message, including bank debit/credit "
         "transaction alerts and delivery updates.\n"
         "- chat: the user is talking TO the assistant, not sharing something to check: "
@@ -260,6 +280,21 @@ def _route_by_llm(msg: Message, context: str = "", previous_item: str = "") -> R
     return RouteResult("normal", 0.30, "llm", "could not classify confidently; defaulted to normal")
 
 
+# A short question right after the bot answered ("why is it a scam?", "kya karun?")
+# is the user TALKING to the bot. Rules catch it, so even the small backup model
+# can't misread it as a new message to check.
+_FOLLOWUP = re.compile(
+    r"^\s*(why|what|how|is it|is this|should i|can i|so|ok so|then|kyun|kyu|kya|kaise|"
+    r"ab kya|toh|to kya|matlab|क्यों|क्या|कैसे|अब)\b", re.IGNORECASE)
+
+
+def is_followup(msg: Message, context: str) -> bool:
+    text = (msg.text or "").strip()
+    return (bool(context) and msg.input_type in ("text", "voice") and not msg.is_forwarded
+            and len(text.split()) <= 10 and bool(_FOLLOWUP.search(text))
+            and not msg.redaction_flags)  # no link / phone / OTP: not pasted content
+
+
 def route(msg: Message, context: str = "", previous_item: str = "") -> RouteResult:
     """Full routing: rules first, Claude for the rest.
 
@@ -269,6 +304,8 @@ def route(msg: Message, context: str = "", previous_item: str = "") -> RouteResu
     correction like "it's the ice-cream bill" re-checks THAT item.
     """
     result = route_by_rules(msg)
+    if result is None and is_followup(msg, context):
+        result = RouteResult("chat", 0.85, "rule-followup", "short follow-up question")
     if result is None:
         # Only typed / spoken messages can be about a previous item.
         prev = previous_item if msg.input_type in ("text", "voice") and not msg.is_forwarded else ""

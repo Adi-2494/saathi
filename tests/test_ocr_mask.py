@@ -39,3 +39,8 @@ def test_email_upi_pan_hidden():
 def test_amounts_and_dates_are_kept():
     assert _hidden([["Grand", "Total", ":", "1,23,456.00"], ["Due", "Date", "05/11/2026"],
                     ["Sub", "Total", "487.00"]]) == []
+
+
+def test_patient_name_on_prescription_hidden():
+    assert _hidden([["Patient:", "Ramesh", "Kumar"], ["Rx"], ["Tab", "Dolo", "650", "1-0-1"]]) == \
+        ["Ramesh", "Kumar"]

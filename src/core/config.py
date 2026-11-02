@@ -28,9 +28,17 @@ LLM_BACKEND: str = os.getenv("LLM_BACKEND", "claude_code")
 CLAUDE_FAST_MODEL: str = os.getenv("CLAUDE_FAST_MODEL", "haiku")   # routing/classification
 CLAUDE_GOOD_MODEL: str = os.getenv("CLAUDE_GOOD_MODEL", "sonnet")  # explanations
 
-# --- Ollama fallback (only used when LLM_BACKEND=ollama) ---
-OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "llama3.1")
+# --- Ollama: free local AI on this Mac ---
+# Used when LLM_BACKEND=ollama, AND as an automatic BACKUP when Claude is
+# unavailable (usage limit, logged out, errors) if OLLAMA_FALLBACK is on.
+OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
 OLLAMA_URL: str = os.getenv("OLLAMA_URL", "http://localhost:11434")
+OLLAMA_FALLBACK: bool = os.getenv("OLLAMA_FALLBACK", "on").lower() in ("1", "on", "true", "yes")
+# The first call loads the model into memory, which can take ~30 s.
+OLLAMA_TIMEOUT_SECONDS: int = int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "120"))
+# After a usage limit / logout, don't try Claude again for this long (each failed
+# try costs seconds); meanwhile everything goes straight to the backup.
+CLAUDE_PAUSE_MINUTES: int = int(os.getenv("CLAUDE_PAUSE_MINUTES", "15"))
 
 # --- Timeouts ---
 LLM_TIMEOUT_SECONDS: int = int(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
@@ -52,6 +60,18 @@ VISION_OCR: bool = os.getenv("VISION_OCR", "on").lower() in ("1", "on", "true", 
 TIMEZONE: str = os.getenv("TIMEZONE", "Asia/Kolkata")
 REMINDER_HOUR: int = int(os.getenv("REMINDER_HOUR", "10"))          # 10 AM reminders
 REMIND_LATER_HOURS: int = int(os.getenv("REMIND_LATER_HOURS", "4"))  # "⏰ Remind later"
+
+
+# --- Medicine reminders (Phase 6) ---
+# No ✅ within this many minutes after a dose reminder -> recorded as "missed".
+DOSE_MISS_MINUTES: int = int(os.getenv("DOSE_MISS_MINUTES", "30"))
+
+
+# Clock times for prescription slots: "1-0-1" = morning + night, "BD" = twice, ...
+DOSE_SLOT_TIMES: dict = dict(
+    pair.split("=") for pair in os.getenv(
+        "DOSE_SLOT_TIMES",
+        "morning=08:00,afternoon=14:00,evening=18:00,night=21:00,bedtime=22:00").split(","))
 
 
 def is_configured() -> bool:

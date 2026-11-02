@@ -88,3 +88,26 @@ def test_plain_message_unchanged():
     out, flags = redact(text)
     assert out == text
     assert flags == {}
+
+
+# --- AI-written replies: no phone numbers / websites from the model's memory ---
+from src.core.redact import remove_unverified_contacts
+
+
+def test_ai_phone_number_replaced():
+    out = remove_unverified_contacts("Please call SBI customer care at 1800-11-55223.")
+    assert "1800" not in out and "bank card" in out
+
+
+def test_helpline_1930_and_portal_kept():
+    text = "Call 1930 or report at cybercrime.gov.in right now."
+    assert remove_unverified_contacts(text) == text
+
+
+def test_ai_website_replaced():
+    assert "sbi.co.in" not in remove_unverified_contacts("Visit www.onlinesbi.sbi.co.in to check.")
+
+
+def test_amounts_and_times_kept():
+    text = "Pay ₹1,850 by 5 Nov at 10:00 AM."
+    assert remove_unverified_contacts(text) == text

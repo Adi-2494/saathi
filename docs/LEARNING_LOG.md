@@ -571,3 +571,239 @@ Then in Telegram:
 | Only typed/spoken messages can be "about the previous item"; photos and forwards are always new content | `router.route` |
 
 **Verified:** ice-cream photo → *receipt (already paid) — ₹126*; *"It's the icecream bill"* and *"Analyse it"* → previous photo re-checked → ₹126; *"Who made you?"* → normal chat. 102 tests pass.
+
+---
+
+## ✅ Phase 6 complete – explained simply
+
+**What we built**
+The **medicine helper**. The user (from Phase 7: their family) enters each medicine with the **doctor-given times** (`/addmed Amlodipine 5mg 08:00 20:00`). At each time the bot sends a reminder with a **"✅ Taken"** button; if it isn't tapped within **30 minutes**, the dose is recorded as **missed** (Phase 7 will alert the family). When the user sends a photo of a medicine strip, the bot reads **only what the label says** and tells them whether it's **in their list** — or warns *"This medicine isn't in your list. Please ask your family or doctor."* It **never** suggests medicines or doses, and every medicine reply ends with *"For any medical question, ask your doctor."*
+
+**How it works (step by step)**
+1. `/addmed` splits the text into a name and times ("08:00", "8am", "8:30 pm"); a bare number like the "650" in "Dolo 650" is not a time.
+2. Every 30 seconds a background job creates **today's doses**, sends the ones that are due, and closes the ones whose 30 minutes have passed:
+   - reminder was sent, no ✅ → **missed** (and a gentle "if you took it, tap ✅");
+   - the bot was switched off at dose time → **not_sent** (not the user's fault, so not counted as missed);
+   - ✅ tapped late → **taken_late**.
+3. A medicine **photo** → OCR (hybrid, Phase 5 fix) → Claude haiku extracts brand, generic name, strength, purpose **from the label text** → we **keep only values actually found on the label** (fuzzy match with rapidfuzz). If Claude adds "for high blood pressure" but the label doesn't say it, it is dropped.
+4. The label is matched to the saved list by name (fuzzy); a **different strength** (e.g. 10 mg strip vs 5 mg in the list) gets a warning to check with family/doctor.
+
+**Real-life analogy**
+It's like a **pill organiser with a careful pharmacist's assistant**. The family fills the organiser (the schedule); the assistant rings a bell at each time and ticks the box when you say "taken" — and writes "missed" if you didn't. If you show the assistant a strip, they **read the label out loud** and check it against the organiser, but they never tell you what to take — "ask your doctor".
+
+**Technologies used and why**
+
+| Technology | What it is (simple words) | Why we used it here |
+|---|---|---|
+| SQLite tables `medicines` + `doses` | The bot's notebook | Schedules and dose history survive restarts; Phase 7 alerts + dashboard adherence chart read them |
+| python-telegram-bot JobQueue (APScheduler) | A timer that runs a task every N seconds | Create / send / close doses every 30 s |
+| Inline "✅ Taken" button | A button under a message | One tap — easy for elderly users |
+| Claude haiku (via `llm.py`) | The fast AI model | Reads messy label text into brand / generic / strength |
+| **rapidfuzz** | Measures how similar two texts are | Checks Claude's values really appear on the label; matches "Amlong / Amlodipine" to "Amlodipine 5mg" in the list despite OCR typos |
+| `UNIQUE (med_id, scheduled_at)` in SQLite | A rule that forbids duplicate rows | The 30-second job can run forever without creating the same dose twice |
+
+**Safety choices**
+- Only the **doctor-given times** entered by the user/family are used; the bot never chooses doses.
+- Claude may only report what's **printed on the label**; invented purposes/names are dropped.
+- Unknown strip → "not in your list, ask your family or doctor"; strength mismatch → warning.
+- Every medicine reply: *"For any medical question, ask your doctor."*
+- Only the owner can tap a dose's ✅ button.
+
+**Files created or changed**
+- `src/helpers/medicine.py` — **new**: `/addmed` parsing, label reading + validation, matching to the list.
+- `src/scheduler/medicine_reminders.py` — **new**: daily doses, reminders, missed / not_sent / taken_late.
+- `src/core/store.py` — **changed**: `medicines` and `doses` tables + helpers (incl. `dose_counts` for the dashboard).
+- `src/bot/handlers.py` — **changed**: `/addmed`, `/meds`, `/delmed`, `/testdose`, ✅ button, medicine photos → helper, dose job.
+- `src/bot/messages_hi_en.py` — **changed**: medicine replies, reminders, doctor line, `/help` mentions `/addmed`.
+- `src/core/config.py`, `.env.example` — `DOSE_MISS_MINUTES=30`.
+- `src/router/router.py` — **changed** (fix before Phase 6): medicine needs mg/mcg/IU or tablet/capsule words; receipts are checked first; corrections re-check the previous item.
+- `tests/test_medicine.py` (15 tests) — **new**, no Claude calls.
+
+**What I already verified for you** ✅ 117/117 tests pass · `/addmed` + `/meds` work · a rendered Amlong 5 mg label → "in your list: Amlodipine 5mg" · a Dolo-650 label → "isn't in your list" · dose reminder → no tap → **missed** + gentle note → late ✅ → **taken_late** · a dose while the bot was off → **not_sent**.
+
+**How to test it yourself**
+```bash
+cd /Users/apple/security && source venv/bin/activate && python -m pytest tests/test_medicine.py -q
+```
+Expect: `15 passed`.
+
+Start the bot:
+```bash
+cd /Users/apple/security && source venv/bin/activate && python -m src.bot.main
+```
+Then in Telegram:
+1. `/addmed <a medicine you have> <strength> 08:00 20:00`, then `/meds`.
+2. Send a **real strip photo** of that medicine → "This is in your list". Send another strip → "isn't in your list".
+3. `/testdose` → a reminder in ~1 min. **Don't tap** → ~2 min later: "I didn't get a ✅…" (recorded as missed). Then tap ✅ → "noted as taken".
+
+**Workflow diagram (so far)**
+```
+ USER ─ text/photo/voice ─► understand (hybrid OCR / speech) ─► redact ─► Message ─► ROUTER
+                                                                                     │ (+ chat, corrections)
+     ┌──────────────┬───────────────────────┬───────────────────────────────┬────────┴─────┐
+     ▼ scam          ▼ bill_or_letter        ▼ medicine            ← NEW     ▼ chat          ▼ other
+  SCAM HELPER     BILL HELPER             MEDICINE HELPER        ← NEW   CHAT HELPER   "looks like…"
+  🟢🟡🔴           amount + due date       label → brand/generic/strength
+                  ⏰ bill reminders        (only what's ON the label)    ← NEW
+                                          match to /addmed list          ← NEW
+                         │                        │
+                         ▼                        ▼
+               SQLite: bills, reminders   SQLite: medicines, doses       ← NEW
+                         │                        │
+                         └──── JobQueue every 30 s ┘
+                                     ▼
+          ⏰ bill reminder [Paid][Later]     💊 dose reminder [✅ Taken]   ← NEW
+                                                  │ no ✅ in 30 min
+                                                  ▼
+                                          dose = MISSED  → (Phase 7: alert family)
+```
+
+---
+
+## 🔧 Fix after live testing (Phase 6): guided /addmed, /med, command menu
+
+**What Aditi saw:** `/addmed` answered with *"/addmed Amlodipine 5mg 08:00 20:00"* — a medicine she never added (it was only a format example, but it looked like the bot had added it). `/med` (instead of `/meds`) gave **no reply at all**.
+
+**Why:** `/addmed` needed the exact format `name + HH:MM times` in one line, and without it the bot just showed an example. Telegram commands we didn't register were silently ignored.
+
+**What we changed**
+| Fix | Where |
+|---|---|
+| **Guided `/addmed`**: the bot asks *"Which medicine?"* then *"At what times did the doctor say?"*; the user's next message is the answer. One-line `/addmed Dolo 650 9am 9pm` still works. The flow expires after 10 minutes; `/cancel` stops it | `handlers.py` (`_addmed_step`, `_continue_addmed`, `cancel`) |
+| Times the way people say them: *"subah 8", "shaam 7", "raat 9", "dopahar 12", "सुबह 8 बजे", "8 am"* — and the bot shows times back as **9:00 AM / 9:00 PM** | `medicine.parse_addmed`, `messages_hi_en._ampm` |
+| No example medicine names in replies | `messages_hi_en.py` |
+| Mistyped commands: `/med`, `/medicine`, `/dawai` → `/meds`; `/add` → `/addmed`; anything else → *"I don't know that command"* + the command list | `handlers.unknown_command` |
+| Telegram **"/" menu** with the commands, so users tap instead of type | `main.py` (`set_my_commands`) |
+| Every medicine reply says what to do next (*Add another: /addmed · Your list: /meds*) | `messages_hi_en.py` |
+
+**Interview takeaway:** for elderly users, a **command with a strict format is a usability bug**. A short guided conversation ("Which medicine?" → "At what times?") and accepting the way people actually speak ("subah 8") matter more than clever AI.
+
+---
+
+## ➕ Phase 6 addition: read the doctor's PRESCRIPTION → medicine schedule
+
+**What Aditi asked for:** instead of typing each medicine, send a photo of the **doctor's prescription** and let the bot work out the medicines and times.
+
+**How it works (step by step)**
+1. Send a prescription photo — after `/addmed` ("Send a photo of the doctor's prescription…") or any time.
+2. Hybrid OCR reads it. Handwriting is usually unclear for Tesseract, so Claude reads a **masked copy**: patient name, age, phone etc. are blacked out first (we added "Patient:", "Pt.", "मरीज़", "रोगी" as name labels).
+3. The router spots a prescription by **doctor's notation** (`1-0-1`, `OD/BD/TDS/QID/HS/SOS`, `Rx`, `Dr.`, `Reg. No`, `x 5 days`, `after food`). Receipt check runs first (a pharmacy bill stays a bill), then prescription, then medicine strip.
+4. Claude **only lists** each medicine and the notation the doctor wrote. **Code** converts the notation to clock times — the same rule every time:
+
+| Doctor wrote | Means | Reminders |
+|---|---|---|
+| `1-0-1` | morning – afternoon – night | 8:00 AM, 9:00 PM |
+| `1-1-1-1` | morning, afternoon, evening, night | 8 AM, 2 PM, 6 PM, 9 PM |
+| `OD` / `BD` / `TDS` / `QID` | once / twice / 3× / 4× a day | 8 AM · 8 AM + 9 PM · + 2 PM · + 6 PM |
+| `HS` | at bedtime | 10:00 PM |
+| `SOS` / `PRN` | only when needed | **no reminder** |
+| `x 5 days` | a course | reminders stop after the 5th day |
+
+   (Clock times are configurable: `DOSE_SLOT_TIMES` in `.env`.)
+5. Every medicine name must really appear in the prescription text (an "invented" medicine is dropped).
+6. The bot shows the list and asks the user to **check it against the prescription (or with family/chemist)**: **✅ Save / ❌ Cancel**. Nothing is saved before ✅.
+7. Privacy: the prescription text is **not stored** in the database — only `[prescription photo]`, plus the medicines the user saved.
+
+**Analogy:** like a chemist reading your doctor's slip and writing the times on your pill box — but showing you what they wrote before you rely on it, and never changing what the doctor said.
+
+**Files:** `src/helpers/prescription.py` (**new**), `router.py` (prescription type + rule), `handlers.py` (Save/Cancel buttons, photos inside `/addmed`, prescription text not stored), `store.py` (`end_date` for courses, auto-added to older databases), `medicine_reminders.py` (stop after the course), `ocr.py` (handwriting + patient-name masking), `messages_hi_en.py`, `config.py` (`DOSE_SLOT_TIMES`), `tests/test_prescription.py` (12 tests).
+
+**Verified:** a handwriting-style prescription (rendered, tilted) → Dolo 650 (8 AM + 9 PM, until 6 Nov), Pantop 40 (8 AM), Amlong 5 (9 PM), Cetirizine 10 (SOS, no reminder) → ✅ Save → `/meds` shows the three; ❌ Cancel saves nothing; patient name/age/phone blacked out before Claude; database stores `[prescription photo]` only. 135 tests pass.
+
+**Interview takeaway:** let the AI do the part it's good at (reading messy handwriting), but keep **safety-critical conversion in plain code** (notation → times), and keep a **human confirmation step** before anything affects someone's medication.
+
+---
+
+## 🔧 Fix after live testing: prescription accuracy + corrections ("recommendations")
+
+**What Aditi saw:** a real handwritten prescription was read inaccurately, and her correction *"The last medicine is 3 times a day"* wasn't applied — the bot re-read the photo as a single medicine strip instead.
+
+**Why**
+1. The photo was transcribed by **haiku** (fast, smaller); on hard handwriting it guessed names and timings, and the lines it marked `[unclear]` were **not shown** to the user.
+2. There was no way to correct the list before saving.
+3. While checking, we found Claude's answers were **cached in the database — including the prescription transcription**, against the planner's "don't store prescriptions" rule.
+
+**What we changed**
+| Fix | Where |
+|---|---|
+| Prescriptions are read **directly from the masked photo by sonnet** (the stronger model), in one step, with an **"unclear" flag per line** — shown as *⚠️ not sure, please check*. Haiku on text stays as a fallback. Guesses in brackets ("probably …") are stripped. | `prescription.read_image`, `ocr.masked_copy`, `handlers._handle_prescription` |
+| While a list waits for ✅ Save, the user can **correct it in their own words**: *"the last one is 3 times a day"*, *"Rifaxyl once a day after lunch"*, *"remove the second one"*, *"add Dolo 650 at night for 3 days"*, *"yes Metrogyl is correct"* (confirm → removes ⚠️). The bot acknowledges the change and shows the updated list. | `prescription.apply_edit`, `handlers._continue_rx`, `messages.rx_updated` |
+| Claude only **interprets** the correction; **code** applies it and checks it (valid line number, valid times). Timing priority: typed clock time ("1:30 pm") > part of day ("after lunch" = afternoon) > doctor's notation (OD/1-0-1). | `apply_edit` |
+| A request that isn't a correction but **medical advice** (*"should I take 2 tablets if the pain is bad?"*) gets a **polite correcting reply** — *ask your doctor* — and the list is left unchanged. | `apply_edit` → `refused`, `messages.rx_refused` |
+| Every ✅ Save button carries a fresh token, so an old message's button can't save a list that has since been corrected. | `handlers._rx_keyboard` |
+| **No caching** of photo readings, prescriptions or correction prompts (`cache=False`); the 5 cached photo readings already in `saathi.db` were deleted. | `llm.ask_claude(cache=…)`, `llm.ask_claude_image` |
+
+**Verified on the real prescription:** read with ⚠️ on unsure lines; *"The last medicine is 3 times a day"* → applied; *"Yes Metrogyl is correct"* → confirmed (⚠️ removed); *"Rifaxyl is actually once a day after lunch"* → 2:00 PM; *"Should I take 2 tablets…"* → refused kindly, list unchanged; *"hi"* → instant greeting; ✅ Save → reminders set. 146 tests pass.
+
+**Trade-off:** sonnet uses more of the Claude Pro allowance than haiku, but only for prescription photos (rare), where accuracy matters most.
+
+**Interview takeaway:** in a safety-critical flow, **show uncertainty** (⚠️ per line), give the user an easy way to **correct** in natural language, let **code** — not the model — apply the change, and treat "advice" requests differently from "corrections".
+
+---
+
+## 🔧 Fix after live testing: "can't read the prescription" was really "Claude unavailable"
+
+**What Aditi saw:** the bot suddenly said it couldn't read the prescription at all.
+
+**Why:** every Claude call after 16:57 failed (the Claude account had hit its limit / its login had expired — Aditi then logged in again with `/login`). Without Claude, photo reading and prescription reading return nothing — and the bot showed *"I couldn't read the medicines"*, which blamed the photo instead of the real cause. After the new login the same photo was read correctly again.
+
+**What we changed**
+| Fix | Where |
+|---|---|
+| The Claude wrapper remembers **why** the last call failed: `limit` (usage limit), `auth` (logged out / invalid key) or `error` — and prints it in the terminal (`Claude call failed (limit): …`) | `llm._failure_kind`, `llm._note_failure`, `llm.unavailable()` |
+| Limit / logged-out errors are **not retried** (retrying can't help) | `llm._call_claude_code` |
+| Users get an honest message: *"My AI helper has reached its usage limit for now. Please send this again a bit later."* / *"…isn't connected right now (login needed). Please tell the person who runs this bot."* — instead of "couldn't read" or a fake "this looks normal" | `messages.AI_UNAVAILABLE`, `handlers._ai_down` |
+| `tests/test_llm_failures.py` (6 tests, subprocess faked) | |
+
+**Interview takeaway:** **error messages must name the real cause.** "I couldn't read your photo" sends the user off retaking photos; "my AI helper is at its limit, try later" tells them exactly what to do. (Planner rule 1.4 asked for this; the first version only did it silently.)
+
+---
+
+## ➕ Automatic free backup: Ollama (local AI) when Claude is at its limit
+
+**Why:** the bot shares Aditi's Claude Pro allowance (including her Claude Code sessions). When it ran out, everything that needed AI stopped. Planner rule 1.4 already suggested an Ollama fallback; now it's **automatic**.
+
+**How it works**
+1. Every AI request still goes to **Claude first**.
+2. If Claude fails (usage limit, logged out, error), the **same question** goes to **Ollama**, a free AI model running **on the Mac itself** (`qwen2.5:3b`, ~1.9 GB: fast on an M1, understands Hindi/Hinglish, and Ollama's **JSON mode** keeps its answers in the format our code expects).
+3. After a **usage limit / logout**, Claude is **paused for 15 minutes** (`CLAUDE_PAUSE_MINUTES`) — otherwise every message would first wait seconds for a failing Claude call. After the pause, Claude is tried again automatically.
+4. **Photos** still need Claude (the small local model reads text only): during a pause, photos use offline Tesseract, and prescriptions get the honest "AI helper at its limit, try later" message.
+5. Backup answers are cached under their own key, so once Claude is back, it answers fresh.
+
+**Analogy:** like a shop with a senior pharmacist (Claude) and a trainee (Ollama). When the senior is on a break, the trainee keeps the counter open for simple questions, but anything tricky (handwritten prescriptions) waits until the senior is back.
+
+**Technologies**
+| Technology | What it is (simple words) | Why we used it here |
+|---|---|---|
+| **Ollama** | A program that runs AI models on your own computer | Free, offline, private; no usage limit |
+| **qwen2.5:3b** | A small (3-billion-parameter) multilingual AI model | Fits the free disk space; quick on Apple Silicon; handles Hindi |
+| `brew services` | Starts a program automatically in the background | Ollama is always ready when the bot needs it |
+| Circuit breaker (pause) | Stop calling a service that's down, retry later | Avoids slow failing calls on every message |
+
+**Setup commands (already done on this Mac)**
+```bash
+brew install ollama
+brew services start ollama
+ollama pull qwen2.5:3b
+```
+`.env`: `OLLAMA_FALLBACK=on`, `OLLAMA_MODEL=qwen2.5:3b`, `CLAUDE_PAUSE_MINUTES=15`.
+
+**Files:** `src/core/llm.py` (`_call_ollama` with JSON mode, automatic backup, `claude_paused()`), `src/core/config.py`, `.env.example`, `tests/test_llm_failures.py` (+4 tests), `tests/conftest.py` (**new**: tests never reach a real AI).
+
+**Trade-off (be honest in interviews):** a 3B local model is clearly weaker than Claude — explanations are plainer and classification is less reliable — so it's a **backup to keep the bot useful**, not a replacement. The rules-first design means the most important safety checks (obvious scams, reminders, missed doses) don't depend on any AI at all.
+
+**Guard rails added after testing the backup honestly** (Claude paused on purpose):
+
+| Backup's mistake | Guard rail (also helps when Claude is fine) | Where |
+|---|---|---|
+| *"why is it a scam?"* was checked **as a message** → 🟢 "Looks okay" (dangerous) | A short question right after the bot's answer (*why / what should I do / kyun / kya karun*), with no link/phone in it, is **chat by rule** | `router.is_followup` |
+| KBC "25 lakh jeete" → "possibly fake news" | **Prize/lottery + big amount (lakh/crore/₹) = scam by rule**; Hinglish "jeete/jeeta" added | `router.py` (`_BIG_MONEY`) |
+| Scam reasons were codes ("threat", "urgency") | Reasons must be sentences; otherwise the rules' plain-language reasons are shown | `scam.analyze` |
+| — | While Claude is paused, the backup may only **raise** a scam risk, never lower it | `scam.analyze` |
+| Amazon delivery → "bill or letter" | No amount and no due date → not shown as a bill | `handlers._dispatch` |
+| Chat reply gave a **phone number from memory** ("SBI customer care 1800-…") | **AI replies may not contain phone numbers or websites** except 1930 / cybercrime.gov.in — replaced with "the number printed on your bank card / passbook" (in the prompt **and** enforced in code) | `redact.remove_unverified_contacts`, `chat.py`, `scam.py` |
+| — | While paused, AI replies end with *"My main AI helper is resting; this is a simpler check. If unsure, ask your family."* | `messages.BACKUP_NOTE` |
+
+**After the guard rails (backup only):** SBI scam 🔴 with plain reasons · "why is it a scam?" → a sensible chat answer pointing to 1930 · KBC lottery 🔴 · Amazon delivery → normal. Backup replies take ~1–2 s. 165 tests pass.
+
+**Interview takeaway:** a weaker fallback model is only safe inside **guard rails written in code**: rules decide the dangerous cases, the model can only make warnings stronger, and anything it could get dangerously wrong (phone numbers, websites) is filtered out.

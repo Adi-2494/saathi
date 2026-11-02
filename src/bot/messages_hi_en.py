@@ -3,6 +3,8 @@
 Keeping every message here (not scattered in the code) means we can review the
 wording, keep Hindi and English together, and translate easily later.
 """
+from datetime import date
+
 
 # Shown on /start. Explains what the bot does and that family may be alerted,
 # then asks for agreement (consent) before continuing. Section 1.5 of the planner.
@@ -42,6 +44,7 @@ HELP = (
     "4️⃣ A photo of a medicine strip — I'll read the medicine name\n"
     "🎤 You can also send a voice note in Hindi or English.\n\n"
     "👉 Just forward the message, send a photo, or speak.\n"
+    "💊 /addmed — दवा और समय जोड़ें / add a medicine and its times · /meds — your list\n"
     "Type /help any time to see this list again."
 )
 
@@ -76,6 +79,29 @@ SIMPLE_CHAT = {
 
 # When the user corrects us ("it's a bill") and we re-check their previous item.
 RECHECKED = "🔄 ठीक है, आपकी पिछली चीज़ फिर से देखी: / OK, I checked your previous item again:"
+
+# Unknown / mistyped command: say so and show what exists.
+UNKNOWN_COMMAND = ("🤔 मैं यह कमांड नहीं जानता। / I don't know that command.\n\n"
+                   "📋 कमांड / Commands:\n"
+                   "/help — मैं क्या कर सकता हूँ / what I can do\n"
+                   "/addmed — दवा जोड़ें / add a medicine\n"
+                   "/meds — आपकी दवाइयाँ / your medicines\n"
+                   "/cancel — रोकें / stop\n\n"
+                   "कोई मैसेज या फोटो जाँचना हो तो बस भेज दें। / To check a message or photo, just send it.")
+
+# When Claude itself is unavailable (planner rule 1.4: usage limit -> friendly message).
+AI_UNAVAILABLE = {
+    "limit": ("⏳ मेरा AI सहायक अभी इस्तेमाल की सीमा पर पहुँच गया है। कृपया थोड़ी देर बाद फिर भेजें।\n"
+              "My AI helper has reached its usage limit for now. Please send this again a bit later."),
+    "auth": ("⚠️ मेरा AI सहायक अभी जुड़ा नहीं है। कृपया बॉट चलाने वाले व्यक्ति को बताएँ।\n"
+             "My AI helper isn't connected right now (login needed). Please tell the person who runs this bot."),
+    "error": ("⏳ मेरा AI सहायक अभी जवाब नहीं दे रहा। कृपया थोड़ी देर बाद फिर कोशिश करें।\n"
+              "My AI helper isn't responding right now. Please try again in a little while."),
+}
+
+# Added while Claude is paused and the small local backup model answered.
+BACKUP_NOTE = ("ℹ️ मेरा मुख्य AI सहायक अभी आराम कर रहा है, यह आसान जाँच है। शक हो तो परिवार से पूछें।\n"
+               "My main AI helper is resting; this is a simpler check. If unsure, ask your family.")
 
 # If Claude is unavailable for a chat reply.
 CHAT_FALLBACK = (
@@ -266,3 +292,174 @@ def bill_reminder(doc_type, amount, due, today) -> str:
 def bill_later_ok(at) -> str:
     t = at.strftime("%I:%M %p").lstrip("0")
     return f"⏰ ठीक है, {nice_date(at.date())} {t} पर फिर याद दिलाऊँगा। / OK, I'll remind you again on {nice_date(at.date())} at {t}."
+
+
+
+# --- Medicine helper (Phase 6) ---
+# Always shown with medicine replies (planner Section 1.5).
+MED_DOCTOR = "🩺 दवा से जुड़े किसी भी सवाल के लिए अपने डॉक्टर से पूछें। / For any medical question, ask your doctor."
+
+BTN_TAKEN = "✅ ले ली / Taken"
+
+MED_NOT_IN_LIST = ("⚠️ यह दवा आपकी सूची में नहीं है। कृपया परिवार या डॉक्टर से पूछें।\n"
+                   "This medicine isn't in your list. Please ask your family or doctor.")
+MED_UNREADABLE = ("मैं दवा का नाम साफ़ नहीं पढ़ पाया। कृपया पत्ते की साफ़ फोटो भेजें (नाम वाली तरफ़)।\n"
+                  "I couldn't read the medicine name clearly. Please send a clear photo of the side with the name.")
+
+# Guided /addmed: the bot asks step by step (no example medicine names, which
+# looked like something the user had added).
+ADDMED_ASK_NAME = ("💊 डॉक्टर के पर्चे (prescription) की फोटो भेजें — मैं दवाइयाँ और समय पढ़ लूँगा।\n"
+                   "या दवा का नाम लिखें, जैसा पत्ते पर लिखा है।\n\n"
+                   "📷 Send a photo of the doctor's prescription — I'll read the medicines and times.\n"
+                   "Or type the medicine's name as written on the strip.\n"
+                   "(रोकने के लिए / to stop: /cancel)")
+
+
+def addmed_ask_times(name: str) -> str:
+    return (f"⏰ {name} — डॉक्टर ने किस समय लेने को कहा है?\n"
+            "जैसे: सुबह 8 और रात 9  ·  8 am 9 pm  ·  08:00 21:00\n"
+            f"At what times did the doctor say to take {name}?\n"
+            "For example: 8 am 9 pm  ·  subah 8 raat 9  ·  08:00 21:00\n"
+            "(रोकने के लिए / to stop: /cancel)")
+
+
+ADDMED_TIMES_AGAIN = ("मुझे समय समझ नहीं आया। ऐसे लिखें: सुबह 8 और रात 9  ·  8 am 9 pm\n"
+                      "I couldn't understand the times. Please write them like: 8 am 9 pm  ·  subah 8 raat 9\n"
+                      "(रोकने के लिए / to stop: /cancel)")
+ADDMED_CANCELLED = "ठीक है, रद्द कर दिया। / OK, cancelled."
+NOTHING_TO_CANCEL = "रद्द करने के लिए कुछ नहीं है। / There's nothing to cancel."
+MEDS_EMPTY = ("💊 आपकी सूची में अभी कोई दवा नहीं है।\n"
+              "Your medicine list is empty.\n\n"
+              "दवा जोड़ने के लिए /addmed दबाएँ। / Tap /addmed to add one.")
+DELMED_USAGE = "🗑️ हटाने के लिए नंबर के साथ लिखें / To remove one, type its number: /delmed 1"
+DOSE_TAKEN_OK = "✅ बढ़िया! दर्ज कर लिया। / Great — noted as taken."
+DOSE_NOT_FOUND = "माफ़ कीजिए, यह दवा का रिमाइंडर नहीं मिला। / Sorry, I couldn't find that dose."
+DOSE_ALREADY = "✅ यह पहले ही दर्ज है। / This dose is already noted."
+TEST_DOSE_SET = ("🧪 टेस्ट: 1 मिनट में दवा का रिमाइंडर आएगा। ✅ न दबाएँ तो 2 मिनट बाद 'छूटी' दर्ज होगी।\n"
+                 "Test: a medicine reminder comes in 1 minute. If you don't tap ✅, it is "
+                 "recorded as missed 2 minutes later.")
+
+
+def _clock(at) -> str:
+    return at.strftime("%I:%M %p").lstrip("0")
+
+
+def _ampm(hhmm: str) -> str:
+    h, m = (int(x) for x in hhmm.split(":"))
+    return f"{(h % 12) or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def med_added(name: str, times: list) -> str:
+    when = ", ".join(_ampm(t) for t in times)
+    return (f"✅ जोड़ दिया / Added: {name}\n⏰ {when}\n"
+            "मैं इन समय पर याद दिलाऊँगा। / I'll remind you at these times.\n\n"
+            "➕ और दवा / Add another: /addmed  ·  📋 सूची / Your list: /meds\n\n" + MED_DOCTOR)
+
+
+def meds_list(meds) -> str:
+    lines = ["💊 आपकी दवाइयाँ / Your medicines:"]
+    for i, m in enumerate(meds, 1):
+        lines.append(f"{i}. {m['name']} — ⏰ {', '.join(_ampm(t) for t in m['times'].split(','))}")
+    lines += ["", "➕ और दवा / Add another: /addmed", DELMED_USAGE]
+    return "\n".join(lines)
+
+
+def med_reply(result, match, strength_differs: bool) -> str:
+    """Explain the strip: what the LABEL says + whether it is in the user's list."""
+    name = " / ".join(x for x in (result.brand_name, result.generic_name) if x)
+    lines = [f"💊 पत्ते पर लिखा है / The label says: {name}"
+             + (f" {result.strength}" if result.strength else "")]
+    if result.purpose_on_label:
+        lines.append(f"📄 लेबल के अनुसार / Label says it is for: {result.purpose_on_label}")
+    lines.append("")
+    if match is None:
+        lines.append(MED_NOT_IN_LIST)
+    else:
+        lines.append(f"✅ यह आपकी सूची में है / This is in your list: {match['name']}")
+        lines.append(f"⏰ आपके समय / Your times: {match['times'].replace(',', ', ')}")
+        if strength_differs:
+            lines.append("⚠️ पत्ते की ताकत आपकी सूची से अलग है — परिवार या डॉक्टर से पूछें। "
+                         "/ The strength on this strip is different from your list — "
+                         "please check with your family or doctor.")
+    lines += ["", MED_DOCTOR]
+    return "\n".join(lines)
+
+
+def dose_reminder(name: str, at) -> str:
+    return (f"💊 दवा का समय / Medicine time: {name} ({_clock(at)})\n"
+            "लेने के बाद ✅ दबाएँ। / Tap ✅ after you take it.")
+
+
+def dose_missed(name: str, at) -> str:
+    return (f"⏰ {_clock(at)} की दवा ({name}) की पुष्टि नहीं हुई। ले ली हो तो ✅ दबाएँ।\n"
+            f"I didn't get a ✅ for your {_clock(at)} medicine ({name}). If you took it, tap ✅.")
+
+
+
+# --- Prescription (read medicines + times from the doctor's prescription) ---
+BTN_RX_SAVE = "✅ सेव करें / Save"
+BTN_RX_CANCEL = "❌ रद्द / Cancel"
+RX_NOTHING = ("मैं इस पर्चे से दवाइयाँ नहीं पढ़ पाया। कृपया साफ़, सीधी फोटो भेजें, या /addmed से एक-एक दवा जोड़ें।\n"
+              "I couldn't read the medicines on this prescription. Please send a clear, straight photo, "
+              "or add them one by one with /addmed.")
+RX_CANCELLED = "ठीक है, कुछ सेव नहीं किया। / OK, nothing was saved."
+RX_EXPIRED = "यह सूची पुरानी हो गई — कृपया पर्चे की फोटो फिर भेजें। / This list expired — please send the prescription again."
+
+
+def _rx_line(i: int, m) -> str:
+    extra = f" ({m.note})" if m.note else ""
+    if m.end_date:
+        extra += f" · {nice_date(date.fromisoformat(m.end_date))} तक / until"
+    if m.unclear:
+        extra += " ⚠️ साफ़ नहीं पढ़ा, कृपया जाँचें / not sure, please check"
+    if m.as_needed:
+        return f"{i}. {m.name} — ज़रूरत पर (SOS): रिमाइंडर नहीं / only when needed: no reminder{extra}"
+    if not m.times:
+        return f"{i}. {m.name} — ⚠️ समय साफ़ नहीं, नहीं जोड़ी / time not clear, not added — /addmed{extra}"
+    return f"{i}. {m.name} — ⏰ {', '.join(_ampm(t) for t in m.times)}{extra}"
+
+
+def rx_confirm(meds, header: str = "") -> str:
+    """Show the list, and ask the user to check (and correct) it before saving."""
+    lines = [header or "📝 मैंने पर्चे में यह पढ़ा / I read this on the prescription:", ""]
+    lines += [_rx_line(i, m) for i, m in enumerate(meds, 1)]
+    lines += ["",
+              "👀 कृपया पर्चे से मिलाकर देखें। कुछ गलत हो तो बस लिख दें, जैसे: "
+              "\"आख़िरी दवा दिन में 3 बार है\" या \"दूसरी हटा दो\"। सही हो तो ✅ दबाएँ।",
+              "Please check this against the prescription. If something is wrong, just tell me, "
+              "e.g. \"the last medicine is 3 times a day\" or \"remove the second one\". "
+              "If it's right, tap ✅ Save.",
+              "", MED_DOCTOR]
+    return "\n".join(lines)
+
+
+def rx_updated(meds, edit) -> str:
+    """Acknowledge the user's correction and show the updated list."""
+    if all(c.startswith("✅") for c in edit.changes):
+        ack = "✅ ठीक है, यह सही है / OK, confirmed: " + ", ".join(c[2:] for c in edit.changes)
+    else:
+        ack = "👍 ठीक है, बदल दिया / OK, updated: " + ", ".join(edit.changes)
+    if edit.reply:
+        ack += f"\n{edit.reply}"
+    return rx_confirm(meds, header=ack + "\n\n📝 नई सूची / Updated list:")
+
+
+RX_EDIT_UNCLEAR = ("🤔 मैं समझ नहीं पाया क्या बदलना है। ऐसे लिखें: \"2 नंबर दिन में 2 बार\" या "
+                   "\"आख़िरी वाली हटा दो\"।\n"
+                   "I couldn't tell what to change. Try: \"number 2 is twice a day\" or "
+                   "\"remove the last one\".")
+
+
+def rx_refused(reply: str) -> str:
+    """The user asked for advice / a change the doctor didn't make: politely correct."""
+    return ("🙏 " + (reply or "मैं सिर्फ़ वही लिखता हूँ जो डॉक्टर ने लिखा है। / "
+                     "I only copy what the doctor wrote.")
+            + "\n\n" + MED_DOCTOR
+            + "\n\nसूची अभी भी सेव होने का इंतज़ार कर रही है — ऊपर ✅ दबाएँ। "
+              "/ The list above is still waiting for ✅ Save.")
+
+
+def rx_saved(names: list) -> str:
+    return ("✅ सेव हो गया, रिमाइंडर लग गए / Saved — reminders are set:\n"
+            + "\n".join(f"• {n}" for n in names)
+            + "\n\n📋 सूची / Your list: /meds")

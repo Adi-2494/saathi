@@ -7,7 +7,8 @@ directly. This gives us, in one place:
   * safe JSON parsing (so bad output can never crash the bot)
   * a cache (same prompt -> saved answer) to save Claude Pro usage
   * a usage counter (how many real calls we made)
-  * an optional Ollama fallback when LLM_BACKEND=ollama
+  * an automatic Ollama BACKUP (free, local) when Claude is unavailable, plus
+    LLM_BACKEND=ollama to use only Ollama
 
 Design rule from the planner: AI output must be JSON where code depends on it,
 parsed safely, with a graceful fallback.
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import sqlite3
 import subprocess
@@ -23,6 +25,15 @@ import time
 from typing import Any
 
 from . import config
+
+log = logging.getLogger(__name__)
+
+# Why the last Claude call failed, so the bot can tell users "my AI helper is
+# unavailable" instead of a misleading "I couldn't read that". Set by every call:
+# None after a success, else "limit" (usage limit), "auth" (logged out) or "error".
+_last_failure: dict = {"kind": None, "at": 0.0}
+# After a usage limit / logout we skip Claude until this time (unix seconds).
+_claude_paused_until: float = 0.0
 
 # Appended to the prompt when we need JSON back, so the model knows the format.
 _JSON_INSTRUCTION = (
@@ -196,53 +207,114 @@ def _call_claude_code(prompt: str, model: str, _retry: bool = True) -> str | Non
             timeout=config.LLM_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
-        return _call_claude_code(prompt, model, _retry=False) if _retry else None
+        if _retry:
+            return _call_claude_code(prompt, model, _retry=False)
+        _note_failure("error", "timed out")
+        return None
     except FileNotFoundError:
-        # `claude` CLI not installed / not on PATH.
+        _note_failure("error", "`claude` CLI not found on PATH")
         return None
 
-    combined = f"{proc.stdout}\n{proc.stderr}".lower()
-    if "usage limit" in combined or "rate limit" in combined:
-        # Caller gets a graceful failure; switch LLM_BACKEND=ollama to continue.
+    kind = _failure_kind(proc)
+    if kind in ("limit", "auth"):
+        # Retrying won't help. Caller fails gracefully; LLM_BACKEND=ollama continues.
+        _note_failure(kind, (proc.stdout + proc.stderr)[-300:])
         return None
-
     if proc.returncode != 0:
-        return _call_claude_code(prompt, model, _retry=False) if _retry else None
+        if _retry:
+            return _call_claude_code(prompt, model, _retry=False)
+        _note_failure("error", (proc.stdout + proc.stderr)[-300:])
+        return None
 
-    return _unwrap_claude_envelope(proc.stdout)
+    text = _unwrap_claude_envelope(proc.stdout)
+    _note_failure(None if text is not None else "error", "" if text else "error result")
+    return text
 
 
-def _call_ollama(prompt: str, _retry: bool = True) -> str | None:
-    """Call a local Ollama model over HTTP (no extra dependency — uses urllib)."""
+def _failure_kind(proc: subprocess.CompletedProcess) -> str | None:
+    """Classify a Claude Code run: 'limit', 'auth', or None (not one of those)."""
+    combined = f"{proc.stdout}\n{proc.stderr}".lower()
+    if any(w in combined for w in ("usage limit", "rate limit", "limit reached", "credit balance")):
+        return "limit"
+    if any(w in combined for w in ("not logged in", "please run /login", "invalid api key",
+                                   "authentication", "oauth token", "unauthorized")):
+        return "auth"
+    return None
+
+
+def _note_failure(kind: str | None, detail: str = "") -> None:
+    global _claude_paused_until
+    _last_failure["kind"], _last_failure["at"] = kind, time.time()
+    if kind:
+        log.warning("Claude call failed (%s): %s", kind, detail.strip().replace("\n", " ")[:300])
+    if kind in ("limit", "auth"):
+        # Retrying every message would only add seconds of delay: pause Claude.
+        _claude_paused_until = time.time() + config.CLAUDE_PAUSE_MINUTES * 60
+        log.warning("Claude paused for %d min; using the Ollama backup meanwhile",
+                    config.CLAUDE_PAUSE_MINUTES)
+
+
+def claude_paused() -> bool:
+    """True while Claude is paused after a usage limit / logout."""
+    return time.time() < _claude_paused_until
+
+
+def unavailable(within_seconds: float = 120) -> str | None:
+    """'limit' / 'auth' / 'error' if the most recent Claude call (in the last
+    `within_seconds`) failed, else None. Lets handlers explain WHY a reply is missing."""
+    if _last_failure["kind"] and time.time() - _last_failure["at"] <= within_seconds:
+        return _last_failure["kind"]
+    return None
+
+
+def _call_ollama(prompt: str, want_json: bool = False, _retry: bool = True) -> str | None:
+    """Call the local Ollama model over HTTP (no extra dependency — uses urllib).
+
+    With want_json, Ollama's JSON mode forces syntactically valid JSON, which
+    small local models otherwise sometimes break.
+    """
     import urllib.error
     import urllib.request
 
-    payload = json.dumps(
-        {"model": config.OLLAMA_MODEL, "prompt": prompt, "stream": False}
-    ).encode("utf-8")
+    body = {"model": config.OLLAMA_MODEL, "prompt": prompt, "stream": False,
+            "options": {"temperature": 0.2}}
+    if want_json:
+        body["format"] = "json"
     req = urllib.request.Request(
         config.OLLAMA_URL.rstrip("/") + "/api/generate",
-        data=payload,
+        data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=config.LLM_TIMEOUT_SECONDS) as resp:
+        with urllib.request.urlopen(req, timeout=config.OLLAMA_TIMEOUT_SECONDS) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        return data.get("response", "")
-    except (urllib.error.URLError, TimeoutError, ValueError):
-        return _call_ollama(prompt, _retry=False) if _retry else None
+        return data.get("response") or None
+    except urllib.error.HTTPError as exc:
+        # e.g. 404 = model not downloaded: retrying won't help.
+        log.warning("Ollama error %s (is the model pulled? `ollama pull %s`)",
+                    exc.code, config.OLLAMA_MODEL)
+        return None
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        if _retry:
+            return _call_ollama(prompt, want_json, _retry=False)
+        log.warning("Ollama not reachable at %s (is it running? `brew services start ollama`)",
+                    config.OLLAMA_URL)
+        return None
 
 
 # --------------------------------------------------------------------------- #
 # Public API
 # --------------------------------------------------------------------------- #
-def ask_claude(prompt: str, model: str = "haiku", want_json: bool = True) -> Any:
+def ask_claude(prompt: str, model: str = "haiku", want_json: bool = True,
+               cache: bool = True) -> Any:
     """Ask the AI brain a question.
 
     Args:
         prompt:    what to ask.
         model:     "haiku" (fast) or "sonnet" (higher quality) for Claude Code.
         want_json: if True, returns a parsed Python object (dict/list); otherwise a string.
+        cache:     False for health data (prescriptions, medicine lists): the answer
+                   is then never saved in the database.
 
     Returns:
         A dict/list (want_json=True) or a string (want_json=False). On any failure it
@@ -253,20 +325,29 @@ def ask_claude(prompt: str, model: str = "haiku", want_json: bool = True) -> Any
     key = _cache_key(backend, model, full_prompt)
 
     # 1) Serve identical requests from cache (saves Claude Pro usage).
-    cached = _cache_get(key)
+    cached = _cache_get(key) if cache else None
     if cached is not None:
         _record_usage(model, backend, cached=True)
         return _finalize(cached, want_json)
 
     # 2) Call the configured backend.
     if backend == "ollama":
-        text = _call_ollama(full_prompt)
+        text = _call_ollama(full_prompt, want_json)
     else:
-        text = _call_claude_code(full_prompt, model)
+        text = None if claude_paused() else _call_claude_code(full_prompt, model)
+        if text is None and config.OLLAMA_FALLBACK:
+            # Claude unavailable: answer with the free local model instead.
+            text = _call_ollama(full_prompt, want_json)
+            if text is not None:
+                backend, model = "ollama", config.OLLAMA_MODEL
+                key = _cache_key(backend, model, full_prompt)
+                log.info("answered by the Ollama backup (%s)", model)
 
-    # 3) Cache + count only successful real calls.
+    # 3) Cache + count only successful real calls (backup answers are cached
+    #    under their own key, so Claude answers again once it's back).
     if text is not None:
-        _cache_set(key, prompt, model, text)
+        if cache:
+            _cache_set(key, prompt, model, text)
         _record_usage(model, backend, cached=False)
 
     return _finalize(text, want_json)
@@ -295,9 +376,12 @@ def _call_claude_code_image(image_bytes: bytes, media_type: str, prompt: str,
     try:
         proc = subprocess.run(cmd, input=json.dumps(message) + "\n", capture_output=True,
                               text=True, timeout=config.LLM_TIMEOUT_SECONDS)
-    except (subprocess.TimeoutExpired, FileNotFoundError):
+    except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
+        _note_failure("error", type(exc).__name__)
         return None
-    if proc.returncode != 0:
+    kind = _failure_kind(proc)
+    if kind or proc.returncode != 0:
+        _note_failure(kind or "error", (proc.stdout + proc.stderr)[-300:])
         return None
     # stream-json prints one JSON event per line; the answer is in the "result" event.
     for line in proc.stdout.splitlines():
@@ -306,10 +390,14 @@ def _call_claude_code_image(image_bytes: bytes, media_type: str, prompt: str,
         except ValueError:
             continue
         if isinstance(event, dict) and event.get("type") == "result":
-            if event.get("is_error"):
-                return None
             result = event.get("result")
-            return result if isinstance(result, str) else None
+            if event.get("is_error") or not isinstance(result, str):
+                _note_failure(_failure_kind(subprocess.CompletedProcess([], 1, str(result), "")) or "error",
+                              str(result))
+                return None
+            _note_failure(None)
+            return result
+    _note_failure("error", "no result event")
     return None
 
 
@@ -318,19 +406,16 @@ def ask_claude_image(image_bytes: bytes, prompt: str, model: str = "haiku",
     """Ask Claude about an image. Returns plain text, or None on any failure.
 
     Only for the Claude Code backend (Ollama text models can't read images).
-    Cached by (image bytes + prompt), like `ask_claude`.
+    NOT cached: what's read from a photo can be health or personal data
+    (prescriptions, bills), and the planner says not to store it.
     """
     if config.LLM_BACKEND != "claude_code":
         return None
-    digest = hashlib.sha256(image_bytes).hexdigest()
-    key = _cache_key("claude_code_image", model, f"{digest}||{prompt}")
-    cached = _cache_get(key)
-    if cached is not None:
-        _record_usage(model, "claude_code_image", cached=True)
-        return cached
+    if claude_paused():
+        # The local backup model reads text only; photos wait for Claude.
+        _last_failure["at"] = time.time()
+        return None
     text = _call_claude_code_image(image_bytes, media_type, prompt, model)
     if text is not None:
-        # Store the prompt + image hash only (never the image itself).
-        _cache_set(key, f"[image {digest}] {prompt}", model, text)
         _record_usage(model, "claude_code_image", cached=False)
     return text

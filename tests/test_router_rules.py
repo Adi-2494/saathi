@@ -178,3 +178,27 @@ def test_photo_is_never_about_previous(monkeypatch):
     monkeypatch.setattr(R.llm, "ask_claude", fake)
     r = R.route(_msg("some blurry words", input_type="image"), previous_item=ICE_CREAM)
     assert not r.about_previous and "previous item" not in seen["prompt"]
+
+
+# --- rules that also protect the small backup model ---
+def test_kbc_lakh_lottery_is_scam_by_rule():
+    r = route_by_rules(_msg("Mujhe message aaya hai ki maine KBC lottery mein 25 lakh jeete hain, kya yeh sach hai?"))
+    assert r is not None and r.type == "scam"
+
+
+def test_followup_question_is_chat():
+    from src.router.router import route
+    r = route(_msg("why is it a scam?"), context="Checked a message for scams: high risk")
+    assert r.type == "chat" and r.source == "rule-followup"
+
+
+def test_question_without_context_is_not_forced_chat(monkeypatch):
+    from src.router import router as R
+    monkeypatch.setattr(R.llm, "ask_claude", lambda *a, **k: {"type": "scam", "confidence": 0.9})
+    assert R.route(_msg("why is your account blocked?")).type == "scam"
+
+
+def test_question_with_link_is_not_followup():
+    from src.router.router import is_followup
+    m = _msg("why is this link sbi-kyc[.]xyz asking for KYC?", flags={"link": True})
+    assert not is_followup(m, "some context")

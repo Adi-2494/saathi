@@ -4,6 +4,8 @@ Phase 1: /start (consent) and /agree.
 Phase 2: text, photo and voice handlers that turn any input into ONE Message and
 echo back "I read: ...".
 Phase 4: scam helper. Phase 5: bill helper + "Paid / Remind later" buttons.
+Phase 6: medicine helper, /addmed /meds /delmed, dose reminders with "Taken",
+         prescriptions -> medicines + times (confirmed by the user before saving).
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ import os
 import time
 from pathlib import Path
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -24,10 +26,10 @@ from telegram.ext import (
     filters,
 )
 
-from ..core import config, redact, store
-from ..helpers import bill, chat, scam
+from ..core import config, llm, redact, store
+from ..helpers import bill, chat, medicine, prescription, scam
 from ..router import router
-from ..scheduler import reminders
+from ..scheduler import medicine_reminders, reminders
 from ..understand import language, ocr, speech
 from ..understand.message import Message
 from . import messages_hi_en as M
@@ -35,6 +37,12 @@ from . import messages_hi_en as M
 # Errors are still answered politely, but the real cause is printed in the
 # terminal so we can fix it (a silent "couldn't read that" hides the bug).
 log = logging.getLogger(__name__)
+
+def _ai_down() -> str | None:
+    """The "AI helper unavailable" message if the last Claude call just failed, else None."""
+    kind = llm.unavailable()
+    return M.AI_UNAVAILABLE[kind] if kind else None
+
 
 # Long OCR text is cut in the "I read" echo so replies stay readable (and
 # under Telegram's 4096-character limit).
@@ -80,10 +88,22 @@ async def _echo_message(update: Update, context: ContextTypes.DEFAULT_TYPE,
     # blocking subprocess, so run it in a thread to keep the bot responsive.
     result = await asyncio.to_thread(router.route, msg, last_bot, prev_text)
 
+    # A photo sent after /addmed is a prescription or a strip, whatever else it looks like.
+    if context.user_data.get("addmed") and msg.input_type == "image":
+        if result.type != "medicine":
+            result.type = "prescription"
+        if result.type == "prescription":
+            context.user_data.pop("addmed", None)
+
     # Store the redacted message + routing result (never crash on DB errors).
+    # A prescription's text is NOT stored (planner: don't store prescriptions).
     try:
         user_id = update.effective_user.id if update.effective_user else None
-        store.save_routed(msg, result, user_id=user_id)
+        stored = msg
+        if result.type == "prescription":
+            stored = Message(text="[prescription photo]", input_type=msg.input_type,
+                             language=msg.language)
+        store.save_routed(stored, result, user_id=user_id)
     except Exception:
         log.warning("could not store routed message", exc_info=True)
 
@@ -94,10 +114,18 @@ async def _echo_message(update: Update, context: ContextTypes.DEFAULT_TYPE,
     elif result.type != "chat":
         context.user_data["last_item"] = msg
 
-    body, keyboard, summary = await _dispatch(update, msg, target, result, history)
+    if result.source == "llm" and result.confidence <= 0.3 and _ai_down():
+        # Claude couldn't classify it because it's unavailable: don't pretend it's "normal".
+        body, keyboard, summary = _ai_down(), None, "AI helper unavailable"
+    else:
+        body, keyboard, summary = await _dispatch(update, context, msg, target, result, history)
     if target is not msg:
         body = f"{M.RECHECKED}\n\n{body}"
         summary = f"Re-checked the previous item as {result.type}. {summary}"
+
+    # Claude paused (usage limit): this answer came from the small local backup.
+    if llm.claude_paused() and not (result.type == "chat" and result.source == "rule"):
+        body = f"{body}\n\n{M.BACKUP_NOTE}"
 
     # Show what we HEARD only for voice notes, so the user can confirm it. Typed
     # text is already known, and raw OCR of a photo is messy and confusing.
@@ -119,7 +147,8 @@ async def _echo_message(update: Update, context: ContextTypes.DEFAULT_TYPE,
         await update.message.reply_text(reply, reply_markup=keyboard)
 
 
-async def _dispatch(update: Update, msg: Message, target: Message, result, history):
+async def _dispatch(update: Update, context: ContextTypes.DEFAULT_TYPE, msg: Message,
+                    target: Message, result, history):
     """Run the helper for `result.type` on `target`. Returns (body, buttons, summary)."""
     keyboard = None
     if result.type == "chat" and result.source == "rule":
@@ -128,7 +157,7 @@ async def _dispatch(update: Update, msg: Message, target: Message, result, histo
         summary = body
     elif result.type == "chat":
         answer = await asyncio.to_thread(chat.reply, msg.text, msg.language, history)
-        body = answer or M.CHAT_FALLBACK
+        body = answer or _ai_down() or M.CHAT_FALLBACK
         summary = body
     elif result.type == "scam":
         verdict = await asyncio.to_thread(
@@ -140,10 +169,135 @@ async def _dispatch(update: Update, msg: Message, target: Message, result, histo
         body, keyboard, b = await _handle_bill(update, target)
         summary = (f"Read a {b.doc_type}: amount {b.amount}, due date {b.due_date}"
                    + (" (already paid)" if b.doc_type == "receipt" else ""))
+        if not b.amount and not b.due_date:
+            # Nothing to pay and no date: don't call it a bill ("order delivered today").
+            body, keyboard = M.routed_line("normal", "no amount or due date"), None
+            summary = "Looked at a message: no amount or due date, not a bill"
+    elif result.type == "prescription":
+        body, keyboard, summary = await _handle_prescription(context, target)
+    elif result.type == "medicine" and context.user_data.get("addmed"):
+        # Strip photo while adding a medicine: use the label's name, then ask the times.
+        label = await asyncio.to_thread(medicine.read_label, target.text)
+        name = " ".join(x for x in (label.brand_name or label.generic_name, label.strength) if x)
+        if name:
+            context.user_data["addmed"] = {"step": "times", "name": name[:60], "at": time.time()}
+            body = M.addmed_ask_times(name[:60])
+        else:
+            body = _ai_down() or M.MED_UNREADABLE
+        summary = f"Asked for the times of {name or 'an unreadable strip'}"
+    elif result.type == "medicine":
+        body, summary = await _handle_medicine(update, target)
     else:
         body = M.routed_line(result.type, result.reason)
         summary = f"Looked at a message: it seems {result.type} ({result.reason})"
     return body, keyboard, summary
+
+
+# A prescription list waits this long for ✅ Save / corrections.
+_RX_TIMEOUT = 30 * 60
+
+
+def _rx_keyboard(context: ContextTypes.DEFAULT_TYPE) -> InlineKeyboardMarkup:
+    """Save / Cancel buttons. A fresh token each time, so an OLD message's button
+    can't save a list that has since been corrected."""
+    token = str(time.time_ns())
+    context.user_data["pending_rx"]["token"] = token
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(M.BTN_RX_SAVE, callback_data=f"rx:save:{token}"),
+        InlineKeyboardButton(M.BTN_RX_CANCEL, callback_data=f"rx:cancel:{token}"),
+    ]])
+
+
+async def _handle_prescription(context: ContextTypes.DEFAULT_TYPE, msg: Message):
+    """Read medicines + times from a prescription; ask the user to confirm before saving."""
+    today = reminders.now_local().date()
+    result = None
+    if msg.input_type == "image" and msg.file_path:
+        # Handwriting: the stronger model reads the masked PHOTO directly.
+        masked = await asyncio.to_thread(ocr.masked_copy, msg.file_path)
+        result = await asyncio.to_thread(prescription.read_image, masked, today)
+    if not result or not result.medicines:
+        result = await asyncio.to_thread(prescription.read, msg.text, today)
+    if not result.medicines:
+        return ((_ai_down() or M.RX_NOTHING) + "\n\n" + M.MED_DOCTOR, None,
+                "Could not read the prescription")
+    context.user_data["pending_rx"] = {"meds": result.medicines, "at": time.time()}
+    names = ", ".join(m.name for m in result.medicines)
+    return (M.rx_confirm(result.medicines), _rx_keyboard(context),
+            f"Read a prescription: {names}; waiting for the user to check and save")
+
+
+async def _continue_rx(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """If a prescription list is waiting for Save, treat this text as a possible
+    correction. True if handled (corrected, or politely refused)."""
+    pending = context.user_data.get("pending_rx")
+    # "hi" / "thanks" are never corrections: answer them instantly as usual.
+    if not pending or router.is_simple_chat(update.message.text or ""):
+        return False
+    if time.time() - pending["at"] > _RX_TIMEOUT:
+        context.user_data.pop("pending_rx", None)
+        return False
+    status = await update.message.reply_text(M.CHECKING)
+    clean, _ = redact.redact(update.message.text or "")
+    edit = await asyncio.to_thread(prescription.apply_edit, pending["meds"], clean,
+                                   reminders.now_local().date())
+    if edit.kind == "not_an_edit":
+        await status.delete()
+        return False
+    pending["at"] = time.time()
+    if edit.kind == "applied":
+        await status.edit_text(M.rx_updated(pending["meds"], edit), reply_markup=_rx_keyboard(context))
+    elif edit.kind == "refused":
+        await status.edit_text(M.rx_refused(edit.reply))
+    else:
+        # Nothing to change: show Claude's explanation if it gave one.
+        await status.edit_text(f"🤔 {edit.reply}\n\n{M.RX_EDIT_UNCLEAR}" if edit.reply
+                               else M.RX_EDIT_UNCLEAR)
+    return True
+
+
+async def on_rx_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handles "✅ Save" / "❌ Cancel" under a prescription (callback rx:<action>:<token>)."""
+    query = update.callback_query
+    try:
+        _, action, token = query.data.split(":")
+        pending = context.user_data.get("pending_rx")
+        await query.answer()
+        await query.edit_message_reply_markup(None)
+        if not pending or pending.get("token") != token:
+            await query.message.reply_text(M.RX_EXPIRED)
+            return
+        context.user_data.pop("pending_rx", None)
+        if action != "save":
+            await query.message.reply_text(M.RX_CANCELLED)
+            return
+        saved = []
+        for m in pending["meds"]:
+            if m.times and not m.as_needed:
+                store.add_medicine(update.effective_user.id, update.effective_chat.id,
+                                   m.name, m.times, end_date=m.end_date)
+                saved.append(m.name)
+        await query.message.reply_text(M.rx_saved(saved) if saved else M.RX_NOTHING)
+    except Exception:
+        log.exception("prescription button failed")
+        try:
+            await query.message.reply_text(M.ERROR)
+        except Exception:
+            pass
+
+
+async def _handle_medicine(update: Update, msg: Message):
+    """Read the strip label and match it to the user's list. Returns (reply, summary)."""
+    result = await asyncio.to_thread(medicine.read_label, msg.text)
+    if not (result.brand_name or result.generic_name):
+        return ((_ai_down() or M.MED_UNREADABLE) + "\n\n" + M.MED_DOCTOR,
+                "Could not read the medicine name")
+    meds = store.list_medicines(update.effective_user.id) if update.effective_user else []
+    match, strength_differs = medicine.match_schedule(result, meds)
+    summary = (f"Read a medicine label: {result.brand_name or result.generic_name} "
+               f"{result.strength}; " + (f"in the user's list as {match['name']}" if match
+                                          else "NOT in the user's list"))
+    return M.med_reply(result, match, strength_differs), summary
 
 
 async def _handle_bill(update: Update, msg: Message):
@@ -208,6 +362,150 @@ async def test_reminder(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 # --------------------------------------------------------------------------- #
+# Medicines (Phase 6)
+# --------------------------------------------------------------------------- #
+# Guided /addmed: the next text answers the bot's question. The flow expires,
+# so an unrelated message much later isn't taken as a medicine name.
+_ADDMED_TIMEOUT = 10 * 60
+
+
+async def addmed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/addmed — add a medicine with the doctor-given times, step by step.
+
+    Also works in one go: /addmed Dolo 650 9am 9pm
+    """
+    if not update.message:
+        return
+    if not _consented(update, context):
+        await update.message.reply_text(M.PLEASE_AGREE)
+        return
+    name, times = medicine.parse_addmed(" ".join(context.args or []))
+    await _addmed_step(update, context, name, times)
+
+
+async def _addmed_step(update: Update, context: ContextTypes.DEFAULT_TYPE,
+                       name: str, times: list) -> None:
+    """Save when we have both name and times; otherwise ask for what's missing."""
+    if name and times:
+        context.user_data.pop("addmed", None)
+        store.add_medicine(update.effective_user.id, update.effective_chat.id, name[:60], times)
+        await update.message.reply_text(M.med_added(name[:60], times))
+    elif name:
+        context.user_data["addmed"] = {"step": "times", "name": name[:60], "at": time.time()}
+        await update.message.reply_text(M.addmed_ask_times(name[:60]))
+    else:
+        context.user_data["addmed"] = {"step": "name", "at": time.time()}
+        await update.message.reply_text(M.ADDMED_ASK_NAME)
+
+
+async def _continue_addmed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """If an /addmed conversation is open, treat this text as the answer. True if handled."""
+    flow = context.user_data.get("addmed")
+    if not flow:
+        return False
+    if time.time() - flow["at"] > _ADDMED_TIMEOUT:
+        context.user_data.pop("addmed", None)
+        return False
+    text = update.message.text or ""
+    name, times = medicine.parse_addmed(text)
+    if flow["step"] == "name":
+        # The name may already include the times ("Dolo 650 subah 9 raat 9").
+        await _addmed_step(update, context, name, times)
+    elif times:
+        await _addmed_step(update, context, flow["name"], times)
+    else:
+        flow["at"] = time.time()
+        await update.message.reply_text(M.ADDMED_TIMES_AGAIN)
+    return True
+
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/cancel — stop a guided flow (e.g. /addmed)."""
+    if update.message:
+        had_flow = context.user_data.pop("addmed", None) is not None
+        await update.message.reply_text(M.ADDMED_CANCELLED if had_flow else M.NOTHING_TO_CANCEL)
+
+
+# Mistyped / guessed commands that mean an existing one.
+_COMMAND_ALIASES = {
+    "med": "meds", "medicine": "meds", "medicines": "meds", "dawai": "meds", "dawa": "meds",
+    "list": "meds", "add": "addmed", "addmedicine": "addmed", "adddawai": "addmed",
+    "stop": "cancel",
+}
+
+
+async def unknown_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Any command we don't have: follow an alias, or explain what exists."""
+    if not update.message or not update.message.text:
+        return
+    word = update.message.text.split()[0].lstrip("/").split("@")[0].lower()
+    context.args = update.message.text.split()[1:]
+    target = {"meds": meds, "addmed": addmed, "cancel": cancel}.get(_COMMAND_ALIASES.get(word, ""))
+    if target:
+        await target(update, context)
+    else:
+        await update.message.reply_text(M.UNKNOWN_COMMAND)
+
+
+async def meds(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/meds — list the user's medicines and times."""
+    if not update.message or not _consented(update, context):
+        return
+    rows = store.list_medicines(update.effective_user.id)
+    await update.message.reply_text(M.meds_list(rows) if rows else M.MEDS_EMPTY)
+
+
+async def delmed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/delmed <number from /meds> — remove a medicine from the list."""
+    if not update.message or not _consented(update, context):
+        return
+    rows = store.list_medicines(update.effective_user.id)
+    try:
+        row = rows[int((context.args or [""])[0]) - 1]
+    except (ValueError, IndexError):
+        await update.message.reply_text(M.meds_list(rows) if rows else M.MEDS_EMPTY)
+        return
+    store.deactivate_medicine(row["id"], update.effective_user.id)
+    await update.message.reply_text(f"🗑️ हटा दिया / Removed: {row['name']}")
+
+
+async def test_dose(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/testdose — a test dose in 1 minute, "missed" 2 minutes later (Checkpoint 6)."""
+    if not update.message or not _consented(update, context):
+        return
+    uid, chat_id = update.effective_user.id, update.effective_chat.id
+    # Inactive, so it never gets daily doses; only this one test dose.
+    med_id = store.add_medicine(uid, chat_id, "Test medicine (test)", [], active=False)
+    store.ensure_dose(med_id, uid, chat_id, time.time() + 60, miss_after=120)
+    await update.message.reply_text(M.TEST_DOSE_SET)
+
+
+async def on_dose_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handles "✅ Taken" (callback data: dose:taken:<id>)."""
+    query = update.callback_query
+    try:
+        row = store.get_dose(int(query.data.split(":")[2]))
+        if row is None or row["user_id"] != update.effective_user.id:
+            await query.answer(M.DOSE_NOT_FOUND, show_alert=True)
+            return
+        await query.answer("✅")
+        await query.edit_message_reply_markup(None)
+        if row["status"] in ("taken", "taken_late"):
+            await query.message.reply_text(M.DOSE_ALREADY)
+            return
+        # Tapped after the window -> "taken_late" (keeps the missed-dose data honest).
+        status = "taken" if row["status"] == "pending" else "taken_late"
+        store.set_dose(row["id"], status=status, taken_at=time.time())
+        await query.message.reply_text(M.DOSE_TAKEN_OK)
+    except Exception:
+        log.exception("dose button failed")
+        try:
+            await query.answer(M.ERROR, show_alert=True)
+        except Exception:
+            pass
+
+
+# --------------------------------------------------------------------------- #
 # Buttons under bills / reminders (Phase 5)
 # --------------------------------------------------------------------------- #
 async def on_bill_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -257,6 +555,12 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(M.PLEASE_AGREE)
         return
     try:
+        # Answering an /addmed question ("Which medicine?" / "At what times?")
+        if await _continue_addmed(update, context):
+            return
+        # Correcting a prescription list that is waiting for ✅ Save
+        if await _continue_rx(update, context):
+            return
         raw = update.message.text
         lang = language.detect(raw)
         clean, flags = redact.redact(raw)
@@ -334,10 +638,21 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(CommandHandler("testreminder", test_reminder))
     app.add_handler(CallbackQueryHandler(on_bill_button, pattern=r"^bill:"))
+    app.add_handler(CommandHandler("addmed", addmed))
+    app.add_handler(CommandHandler("meds", meds))
+    app.add_handler(CommandHandler("delmed", delmed))
+    app.add_handler(CommandHandler("testdose", test_dose))
+    app.add_handler(CommandHandler("cancel", cancel))
+    app.add_handler(CallbackQueryHandler(on_dose_button, pattern=r"^dose:"))
+    app.add_handler(CallbackQueryHandler(on_rx_button, pattern=r"^rx:"))
     # Non-command text:
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     app.add_handler(MessageHandler(filters.PHOTO, on_photo))
     app.add_handler(MessageHandler(filters.VOICE, on_voice))
+    # Any other /command (registered LAST so real commands win): aliases or help.
+    app.add_handler(MessageHandler(filters.COMMAND, unknown_command))
 
     # Check for due bill reminders every 30 seconds (JobQueue = APScheduler).
     app.job_queue.run_repeating(reminders.send_due_reminders, interval=30, first=10)
+    # Medicine doses: create today's doses, send due ones, record missed ones.
+    app.job_queue.run_repeating(medicine_reminders.run_dose_checks, interval=30, first=15)

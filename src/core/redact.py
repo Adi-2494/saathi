@@ -118,3 +118,32 @@ def redact(text: str) -> Tuple[str, Dict[str, bool]]:
 def redact_text(text: str) -> str:
     """Convenience wrapper when you only want the cleaned text."""
     return redact(text)[0]
+
+
+# --------------------------------------------------------------------------- #
+# Safety filter for AI-WRITTEN replies (not user text)
+# --------------------------------------------------------------------------- #
+# An AI model can "remember" a helpline number or website wrongly — and sending
+# an elderly person to a wrong number is exactly how scams work. So AI replies
+# may only mention the official cybercrime helpline and portal; anything else is
+# replaced with "the number on your bank card / passbook".
+_ALLOWED_CONTACTS = ("1930", "cybercrime.gov.in")
+# A sentence may end right after the number ("…55223."), so only ".<digit>" (a
+# decimal) blocks the match, not a full stop.
+_AI_PHONE = re.compile(r"(?<![\w.])(?:\+?91[\s-]?)?\d[\d\s-]{6,}\d(?!\w)(?!\.\d)")
+_AI_URL = re.compile(r"\b(?:https?://)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|org|net|co|gov|info|xyz)\b\S*",
+                     re.IGNORECASE)
+_SAFE_CONTACT = "the number printed on your bank card / passbook (or the official website)"
+
+
+def remove_unverified_contacts(text: str) -> str:
+    """Remove phone numbers and websites from AI-written text, except 1930 / cybercrime.gov.in."""
+    def phone(m: re.Match) -> str:
+        digits = re.sub(r"\D", "", m.group(0))
+        # Keep money-like / short numbers; only replace phone-length numbers.
+        return m.group(0) if digits in _ALLOWED_CONTACTS or len(digits) < 8 else _SAFE_CONTACT
+
+    def url(m: re.Match) -> str:
+        return m.group(0) if any(a in m.group(0).lower() for a in _ALLOWED_CONTACTS) else _SAFE_CONTACT
+
+    return _AI_URL.sub(url, _AI_PHONE.sub(phone, text or ""))

@@ -111,3 +111,16 @@ def test_im_fine_is_not_a_threat():
 
 def test_account_closed_is_a_threat():
     assert "threat" in _codes("Your account will be closed today")
+
+
+# --- backup model guard rails ---
+def test_backup_cannot_lower_risk_and_codes_are_replaced(monkeypatch):
+    import time
+    from src.core import llm
+    from src.helpers import scam
+    monkeypatch.setattr(llm, "_claude_paused_until", time.time() + 600)
+    monkeypatch.setattr(scam.llm, "ask_claude", lambda *a, **k: {
+        "risk": "none", "reasons_simple": ["threat", "urgency"], "what_to_do": []})
+    r = scam.analyze("URGENT: your account will be blocked, share OTP now")
+    assert r.risk == "high"                                   # rules said high
+    assert all(len(x.split()) >= 3 for x in r.reasons)        # plain sentences, not codes

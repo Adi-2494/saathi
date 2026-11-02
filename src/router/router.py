@@ -138,6 +138,21 @@ def is_simple_chat(text: str) -> bool:
     return 0 < len(words) <= 6 and all(w in _CHAT_WORDS for w in words)
 
 
+# "Tab Metrogyl … Tab Rifaxyl … Cap …": one line per medicine on a prescription.
+_MED_LINE = re.compile(r"\b(tab|tabs|cap|caps|syp|syr|inj|oint|drops?)\b\.?", re.IGNORECASE)
+
+
+def looks_like_prescription(text: str) -> bool:
+    """A doctor's prescription, not a single strip: dosing notation like 1-0-1,
+    or SEVERAL medicines / dosing codes (a real one only had "1 BD" lines)."""
+    text = text or ""
+    if _RX_PATTERN.search(text):
+        return True
+    signs = sum(bool(rx.search(text)) for rx in (_RX_FREQ, _RX_MARKS))
+    return (signs >= 2 or len(_RX_FREQ.findall(text)) >= 2
+            or len(_MED_LINE.findall(text)) >= 2)
+
+
 def route_by_rules(msg: Message) -> Optional[RouteResult]:
     """Return a RouteResult for OBVIOUS cases, else None (let the LLM decide)."""
     text = msg.text or ""
@@ -151,10 +166,8 @@ def route_by_rules(msg: Message) -> Optional[RouteResult]:
         return RouteResult("bill_or_letter", 0.80, "rule", "photo: billing words + amount")
 
     # --- Prescription PHOTO (before medicine: prescriptions list medicines too) ---
-    if msg.input_type == "image":
-        rx_signs = sum(bool(rx.search(text)) for rx in (_RX_PATTERN, _RX_FREQ, _RX_MARKS))
-        if rx_signs >= 2 or _RX_PATTERN.search(text):
-            return RouteResult("prescription", 0.85, "rule", "photo: doctor's dosing notation")
+    if msg.input_type == "image" and looks_like_prescription(text):
+        return RouteResult("prescription", 0.85, "rule", "photo: several medicines / dosing notation")
 
     # --- Medicine ---
     has_dosage = bool(_DOSAGE.search(text))
@@ -238,8 +251,10 @@ def _build_prompt(text: str, context: str = "", previous_item: str = "") -> str:
         "- fake_news: a false/misleading viral forward or claim.\n"
         "- bill_or_letter: a genuine bill, receipt, statement, or official letter "
         "(something to pay or act on by a date).\n"
-        "- medicine: a medicine strip/box label.\n"
-        "- prescription: a doctor's prescription listing medicines and when to take them.\n"
+        "- medicine: ONE medicine strip/box label.\n"
+        "- prescription: a doctor's prescription (often handwritten) listing one or more "
+        "medicines and when to take them (1-0-1, OD, BD, TDS ...). A LIST of medicines "
+        "is a prescription, not 'medicine'.\n"
         "- normal: a genuine, harmless message, including bank debit/credit "
         "transaction alerts and delivery updates.\n"
         "- chat: the user is talking TO the assistant, not sharing something to check: "

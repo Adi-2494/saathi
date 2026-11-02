@@ -88,6 +88,11 @@ async def _echo_message(update: Update, context: ContextTypes.DEFAULT_TYPE,
     # blocking subprocess, so run it in a thread to keep the bot responsive.
     result = await asyncio.to_thread(router.route, msg, last_bot, prev_text)
 
+    # Safety net: a "medicine" with SEVERAL medicines on it is a prescription; the
+    # strip reader would only read the first one.
+    if result.type == "medicine" and router.looks_like_prescription(msg.text):
+        result.type = "prescription"
+
     # A photo sent after /addmed is a prescription or a strip, whatever else it looks like.
     if context.user_data.get("addmed") and msg.input_type == "image":
         if result.type != "medicine":

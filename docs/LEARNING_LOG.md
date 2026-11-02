@@ -807,3 +807,11 @@ ollama pull qwen2.5:3b
 **After the guard rails (backup only):** SBI scam 🔴 with plain reasons · "why is it a scam?" → a sensible chat answer pointing to 1930 · KBC lottery 🔴 · Amazon delivery → normal. Backup replies take ~1–2 s. 165 tests pass.
 
 **Interview takeaway:** a weaker fallback model is only safe inside **guard rails written in code**: rules decide the dangerous cases, the model can only make warnings stronger, and anything it could get dangerously wrong (phone numbers, websites) is filtered out.
+
+---
+
+## 🔧 Fix: prescription sent without /addmed → only the 1st medicine was read
+
+**Why:** the prescription rule needed two different kinds of signs (`1-0-1`, `Rx`, `Dr.`, `x 5 days`…). Aditi's real prescription only had `1 BD` / `1 TDS` lines, so Claude decided — classifying it as **"medicine"** (a single strip), and the strip reader reads exactly **one** medicine.
+
+**Fix:** a photo with **several medicines** (two or more `Tab / Cap / Syp / Inj` lines) or **several dosing codes** (`BD`, `OD`, `TDS`…) is a prescription by rule (`router.looks_like_prescription`); Claude's definitions now say "medicine = ONE strip; a LIST of medicines = prescription"; and a safety net in the handler switches any multi-medicine "medicine" to the prescription reader. Verified with the real photo: all 4 medicines listed. 167 tests pass.

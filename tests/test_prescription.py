@@ -179,3 +179,19 @@ def test_clock_time_wins_over_everything(monkeypatch):
         {"action": "update", "index": 2, "frequency": "OD", "slots": ["afternoon"], "times": "1:30 pm"}]})
     RX.apply_edit(meds, "Rifaxyl once at 1:30 pm after lunch")
     assert meds[1].times == ["13:30"]
+
+
+# --- real bug: a prescription with only "1 BD" lines was read as ONE medicine strip ---
+REAL = "16/8/26\n\nTab Metrogyl (400) - 1 BD\nTab Rifaxy (200) - 1 BD\nCap Rabem DSR - 1 BD\nEnterogermina - 1 TDS"
+
+
+def test_bd_only_prescription_photo_is_prescription():
+    r = route_by_rules(_img(REAL))
+    assert r is not None and r.type == "prescription"
+
+
+def test_llm_saying_medicine_is_corrected_for_multi_medicine_text():
+    from src.router.router import looks_like_prescription
+    assert looks_like_prescription(REAL)
+    assert not looks_like_prescription("Amlodipine Tablets IP 5 mg Each tablet contains Amlodipine")
+    assert not looks_like_prescription("DOLO-650 Paracetamol Tablets IP 650 mg")

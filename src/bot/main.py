@@ -31,6 +31,28 @@ async def _set_menu(app: Application) -> None:
         logging.getLogger(__name__).warning("could not set the command menu", exc_info=True)
 
 
+def _warm_factcheck() -> None:
+    """Load the fact-check model in the background, so the first forward is fast."""
+    import threading
+
+    from src.helpers import factcheck
+
+    def warm():
+        log = logging.getLogger(__name__)
+        try:
+            if factcheck.available():
+                factcheck.embed(["warm up"])
+                log.info("fact-check database ready")
+            else:
+                log.warning("fact-check database not built yet: news forwards will get "
+                            "\"couldn't verify\". Run scripts/fetch_factchecks_google_api.py "
+                            "then scripts/build_factcheck_index.py")
+        except Exception:
+            log.warning("could not load the fact-check database", exc_info=True)
+
+    threading.Thread(target=warm, daemon=True).start()
+
+
 def main() -> None:
     if not config.is_configured():
         raise SystemExit(
@@ -53,6 +75,7 @@ def main() -> None:
            .post_init(_set_menu)
            .build())
     handlers.register(app)
+    _warm_factcheck()
 
     print("Saathi-Rakshak bot is running. Press Ctrl+C to stop.")
     # run_polling blocks here, asking Telegram for new messages in a loop.

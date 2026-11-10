@@ -7,6 +7,7 @@ Phase 4: scam helper. Phase 5: bill helper + "Paid / Remind later" buttons.
 Phase 6: medicine helper, /addmed /meds /delmed, dose reminders with "Taken",
          prescriptions -> medicines + times (confirmed by the user before saving).
 Phase 7: /family /join /unlink /alerts, approval buttons, family alerts.
+Phase 8: fact-check helper for news forwards (real fact-checks only, with links).
 """
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ from telegram.ext import (
 
 from ..core import config, llm, redact, store
 from ..family import alert_policy, linking, notifier
-from ..helpers import bill, chat, medicine, prescription, scam
+from ..helpers import bill, chat, factcheck, medicine, prescription, scam
 from ..router import router
 from ..scheduler import medicine_reminders, reminders
 from ..understand import language, ocr, speech
@@ -179,6 +180,21 @@ async def _dispatch(update: Update, context: ContextTypes.DEFAULT_TYPE, msg: Mes
                 body += f"\n\n{M.FAMILY_INFORMED}"
         except Exception:
             log.exception("family scam alert failed")
+    elif result.type == "fake_news":
+        fc = await asyncio.to_thread(
+            factcheck.check, target.text, target.redaction_flags, target.language)
+        body = M.factcheck_reply(fc, target.language)
+        if fc.status == "match":
+            summary = (f"Fact-checked a forward: {fc.match.verdict} according to "
+                       f"{fc.match.publisher} ({fc.match.url})")
+        else:
+            summary = f"Fact-checked a forward: couldn't verify it ({fc.reason})"
+        log.info("fact-check: %s — %s", fc.status, fc.reason)
+        try:
+            if await notifier.fake_news_checked(context.bot, update.effective_user.id, fc):
+                body += f"\n\n{M.FAMILY_INFORMED}"
+        except Exception:
+            log.exception("family fake-news alert failed")
     elif result.type == "bill_or_letter":
         body, keyboard, b = await _handle_bill(update, target)
         summary = (f"Read a {b.doc_type}: amount {b.amount}, due date {b.due_date}"

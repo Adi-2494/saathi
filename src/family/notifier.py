@@ -72,3 +72,15 @@ async def bill_due(bot, elder_user_id: int, bill, days_left: int) -> int:
                          lambda label: M.family_bill_alert(label, bill["doc_type"],
                                                            bill["amount"], bill["due_date"]))
 
+
+async def fake_news_checked(bot, elder_user_id: int, fc_result) -> int:
+    """After a fact-check. Only a CONFIRMED false/misleading verdict counts as fake
+    news; "couldn't verify" is never reported to the family as fake."""
+    if fc_result.status != "match" or fc_result.match.verdict not in ("false", "misleading"):
+        return 0
+    decision = policy.decide_fake_news(settings_for(elder_user_id))
+    m = fc_result.match
+    return await _handle(bot, elder_user_id, "fake_news", None, decision,
+                         {"verdict": m.verdict, "publisher": m.publisher, "url": m.url,
+                          "similarity": m.similarity, "confidence": fc_result.confidence},
+                         lambda label: M.family_fake_news_alert(label, m.verdict))

@@ -30,3 +30,6 @@ models/
 .DS_Store
 .idea/
 .vscode/
+
+# --- Fact-check vector index (rebuilt by scripts/build_factcheck_index.py) ---
+data/factchecks/chroma/

@@ -77,3 +77,16 @@ DOSE_SLOT_TIMES: dict = dict(
 def is_configured() -> bool:
     """True when the bot token is present. Used to fail early with a clear message."""
     return bool(TELEGRAM_BOT_TOKEN)
+
+
+# --- Fact-check helper (Phase 8) ---
+# Free key from Google Cloud ("Fact Check Tools API"). Only used by
+# scripts/fetch_factchecks_google_api.py to BUILD the database, never by the bot.
+GOOGLE_FACTCHECK_API_KEY: str = os.getenv("GOOGLE_FACTCHECK_API_KEY", "")
+FACTCHECK_FILE: Path = DATA_DIR / "factchecks" / "factchecks.jsonl"
+FACTCHECK_INDEX_DIR: Path = DATA_DIR / "factchecks" / "chroma"
+# Multilingual (Hindi + English + Hinglish) sentence embeddings, runs locally.
+EMBED_MODEL: str = os.getenv("EMBED_MODEL", "paraphrase-multilingual-MiniLM-L12-v2")
+# Cosine similarity a fact-check must reach before Claude is even asked
+# "is this the same claim?". Below it -> "couldn't verify".
+FACTCHECK_MIN_SIMILARITY: float = float(os.getenv("FACTCHECK_MIN_SIMILARITY", "0.55"))

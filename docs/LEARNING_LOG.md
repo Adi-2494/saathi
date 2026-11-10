@@ -933,3 +933,23 @@ cd /Users/apple/security && sqlite3 -header saathi.db "select kind, decision, re
                                      └───────────────────────────────────┘
 ```
 
+---
+
+## ✅ Phase 8 – fact-check helper, explained simply
+
+**What we built**
+When someone forwards "news", the bot looks it up in a **database of real fact-checks** (PIB Fact Check, Alt News, BOOM, Vishvas News and others, downloaded with the free Google Fact Check Tools API):
+1. **Find similar claims.** A small multilingual model (`paraphrase-multilingual-MiniLM-L12-v2`, runs on this Mac) turns the forward into numbers ("embedding") and ChromaDB finds the 3 closest fact-checked claims. Hindi and English versions of the same claim land close together.
+2. **Similar enough?** If even the best one is below 0.55 similarity → *"I couldn't verify this. Please don't forward it yet."* (no Claude call, instant).
+3. **Same claim?** Otherwise Claude (haiku) is asked: is the forward making *the same claim* (not just the same topic)? It must say yes with confidence ≥ 0.6.
+4. **Reply** with the fact-checker's verdict (❌ false / ⚠️ misleading / ✅ true), who checked it, the date and **the link**.
+
+**Golden rule:** the bot never makes up a verdict. No real matching fact-check → "couldn't verify". If Claude is down, only a near word-for-word match (≥ 0.92) still gets a verdict.
+
+**Family:** a *confirmed* fake/misleading forward is logged in the alert notebook; the family is told only if they turned it on (`/alerts fake_news on`). "Couldn't verify" is never reported as fake.
+
+**Analogy:** a librarian with a shelf of newspaper corrections. You show a rumour; the librarian finds the closest correction, a second person checks it's really about the same thing, and you get the clipping — or "I don't have anything on this".
+
+**Files:** `scripts/fetch_factchecks_google_api.py` → `data/factchecks/factchecks.jsonl`; `scripts/build_factcheck_index.py` → `data/factchecks/chroma/`; `src/helpers/factcheck.py`; `tests/test_factcheck.py`.
+
+**Verified:** with sample records, a reworded English forward, a Hindi translation and a "₹500 star note" forward all matched the right fact-check; "Jio raised prices" (same topic, different claim) and an unrelated true fact → "couldn't verify".

@@ -590,3 +590,49 @@ ALERTS_ONLY_ELDER = ("⚙️ अलर्ट सेटिंग वही बद
                      "Only the person the alerts are about can change these settings.")
 ALERTS_BAD = "मैं यह सेटिंग नहीं समझा। / I didn't understand that setting.\n"
 
+
+# --- Fact-check helper replies (Phase 8) ---
+# Every verdict shown comes from a REAL fact-check article, always with its link.
+FACT_VERDICT_HEADER = {
+    "false": "❌ यह खबर झूठी है / This is FALSE",
+    "misleading": "⚠️ यह खबर भ्रामक है / This is MISLEADING (partly wrong or out of context)",
+    "true": "✅ यह खबर सही है / This is TRUE",
+}
+FACT_ADVICE = {
+    "false": "🙏 कृपया इसे आगे न भेजें / Please don't forward it.",
+    "misleading": "🙏 कृपया इसे आगे न भेजें / Please don't forward it — it can mislead people.",
+    "true": "👍 फ़ैक्ट-चेक के अनुसार यह सही है / Fact-checkers found this to be true.",
+}
+FACT_UNVERIFIED = (
+    "🤔 मैं इसकी पुष्टि नहीं कर सका। कृपया अभी इसे आगे न भेजें।\n"
+    "I couldn't verify this. Please don't forward it yet.\n\n"
+    "आप यहाँ जाँच सकते हैं / You can check at: factcheck.pib.gov.in")
+
+
+def factcheck_reply(result, language: str = "en") -> str:
+    """Verdict + who checked it + link, or the honest 'couldn't verify'."""
+    m = result.match
+    if result.status != "match" or m is None or m.verdict not in FACT_VERDICT_HEADER:
+        return FACT_UNVERIFIED
+    when = ""
+    if m.review_date:
+        try:
+            when = f", {nice_date(date.fromisoformat(m.review_date))}"
+        except ValueError:
+            when = f", {m.review_date}"
+    claim = m.claim if len(m.claim) <= 220 else m.claim[:220] + "…"
+    rating = f" — “{m.rating}”" if m.rating else ""
+    return "\n".join([
+        FACT_VERDICT_HEADER[m.verdict], "",
+        f"दावा / Claim: {claim}",
+        f"जाँच / Checked by: {m.publisher}{when}{rating}",
+        f"🔗 {m.url}", "",
+        FACT_ADVICE[m.verdict],
+    ])
+
+
+def family_fake_news_alert(label: str, verdict: str) -> str:
+    word = "भ्रामक / misleading" if verdict == "misleading" else "झूठी / false"
+    return (f"📰 {label} को एक {word.split(' / ')[0]} खबर मिली। उन्हें सही जानकारी और लिंक दे दिया गया है।\n"
+            f"{label} received a {word.split(' / ')[1]} news forward. They were shown the "
+            "fact-check and its link.")

@@ -107,6 +107,48 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
                UNIQUE (med_id, scheduled_at)
            )"""
     )
+    # --- Family linking + alerts (Phase 7) ---
+    # One row per elderly user: their join code and their alert settings (JSON).
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS families (
+               elder_user_id INTEGER PRIMARY KEY,
+               elder_chat_id INTEGER,
+               elder_name    TEXT,
+               code          TEXT,
+               code_expires  REAL,
+               settings      TEXT,     -- JSON: alert policy settings for this family
+               created_at    REAL
+           )"""
+    )
+    # A family member linked to an elderly user. status: pending | approved | rejected
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS family_links (
+               id             INTEGER PRIMARY KEY AUTOINCREMENT,
+               elder_user_id  INTEGER,
+               member_user_id INTEGER,
+               member_chat_id INTEGER,
+               member_name    TEXT,
+               elder_label    TEXT,      -- what the member calls the elder, e.g. "Papa"
+               status         TEXT DEFAULT 'pending',
+               created_at     REAL,
+               UNIQUE (elder_user_id, member_user_id)
+           )"""
+    )
+    # EVERY alert decision (alert or not) with its reason: data for the PhD
+    # deferral research. ref = what it was about (scam message id, dose id, bill id).
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS alerts (
+               id            INTEGER PRIMARY KEY AUTOINCREMENT,
+               elder_user_id INTEGER,
+               kind          TEXT,      -- scam | missed_dose | bill_due | fake_news
+               ref_id        INTEGER,
+               decision      TEXT,      -- alert | no_alert
+               reason        TEXT,
+               details       TEXT,      -- JSON: risk, confidence, medicine, amount ...
+               sent_to       INTEGER DEFAULT 0,  -- how many family members got it
+               ts            REAL
+           )"""
+    )
     conn.commit()
 
 
@@ -359,5 +401,158 @@ def dose_counts(user_id: int, since: float) -> dict:
         rows = conn.execute("SELECT status, COUNT(*) FROM doses WHERE user_id = ? AND "
                             "scheduled_at >= ? GROUP BY status", (user_id, since)).fetchall()
         return {r[0]: r[1] for r in rows}
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------------------------- #
+# Family + alerts (Phase 7)
+# --------------------------------------------------------------------------- #
+def get_family(elder_user_id: int) -> Optional[sqlite3.Row]:
+    conn = connect()
+    try:
+        return conn.execute("SELECT * FROM families WHERE elder_user_id = ?",
+                            (elder_user_id,)).fetchone()
+    finally:
+        conn.close()
+
+
+def upsert_family(elder_user_id: int, elder_chat_id: int, elder_name: str,
+                  code: str, code_expires: float) -> None:
+    """Create the family (or give it a new code). Settings are kept."""
+    conn = connect()
+    try:
+        conn.execute(
+            """INSERT INTO families (elder_user_id, elder_chat_id, elder_name, code,
+                                     code_expires, settings, created_at)
+               VALUES (?, ?, ?, ?, ?, '{}', ?)
+               ON CONFLICT(elder_user_id) DO UPDATE SET
+                 elder_chat_id = excluded.elder_chat_id, elder_name = excluded.elder_name,
+                 code = excluded.code, code_expires = excluded.code_expires""",
+            (elder_user_id, elder_chat_id, elder_name, code, code_expires, time.time()))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def family_by_code(code: str, now: float) -> Optional[sqlite3.Row]:
+    conn = connect()
+    try:
+        return conn.execute("SELECT * FROM families WHERE code = ? AND code_expires > ?",
+                            (code, now)).fetchone()
+    finally:
+        conn.close()
+
+
+def code_in_use(code: str, now: float) -> bool:
+    return family_by_code(code, now) is not None
+
+
+def set_family_settings(elder_user_id: int, settings_json: str) -> None:
+    conn = connect()
+    try:
+        conn.execute("UPDATE families SET settings = ? WHERE elder_user_id = ?",
+                     (settings_json, elder_user_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def add_link(elder_user_id: int, member_user_id: int, member_chat_id: int,
+             member_name: str, elder_label: str) -> int:
+    """Create (or re-open) a PENDING link. Returns its id."""
+    conn = connect()
+    try:
+        conn.execute(
+            """INSERT INTO family_links (elder_user_id, member_user_id, member_chat_id,
+                                         member_name, elder_label, status, created_at)
+               VALUES (?, ?, ?, ?, ?, 'pending', ?)
+               ON CONFLICT(elder_user_id, member_user_id) DO UPDATE SET
+                 member_chat_id = excluded.member_chat_id, member_name = excluded.member_name,
+                 elder_label = excluded.elder_label, status = 'pending',
+                 created_at = excluded.created_at""",
+            (elder_user_id, member_user_id, member_chat_id, member_name, elder_label, time.time()))
+        conn.commit()
+        return int(conn.execute("SELECT id FROM family_links WHERE elder_user_id = ? AND "
+                                "member_user_id = ?", (elder_user_id, member_user_id)).fetchone()[0])
+    finally:
+        conn.close()
+
+
+def get_link(link_id: int) -> Optional[sqlite3.Row]:
+    conn = connect()
+    try:
+        return conn.execute("SELECT * FROM family_links WHERE id = ?", (link_id,)).fetchone()
+    finally:
+        conn.close()
+
+
+def set_link_status(link_id: int, status: str) -> None:
+    conn = connect()
+    try:
+        conn.execute("UPDATE family_links SET status = ? WHERE id = ?", (status, link_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def links_of_elder(elder_user_id: int, status: str = "approved") -> list:
+    conn = connect()
+    try:
+        return conn.execute("SELECT * FROM family_links WHERE elder_user_id = ? AND status = ? "
+                            "ORDER BY id", (elder_user_id, status)).fetchall()
+    finally:
+        conn.close()
+
+
+def links_of_member(member_user_id: int) -> list:
+    """Elderly users this person gets alerts about (approved links)."""
+    conn = connect()
+    try:
+        return conn.execute("SELECT * FROM family_links WHERE member_user_id = ? AND "
+                            "status = 'approved' ORDER BY id", (member_user_id,)).fetchall()
+    finally:
+        conn.close()
+
+
+def log_alert(elder_user_id: int, kind: str, ref_id: Optional[int], decision: str,
+              reason: str, details_json: str, sent_to: int = 0) -> int:
+    conn = connect()
+    try:
+        cur = conn.execute(
+            "INSERT INTO alerts (elder_user_id, kind, ref_id, decision, reason, details, "
+            "sent_to, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (elder_user_id, kind, ref_id, decision, reason, details_json, sent_to, time.time()))
+        conn.commit()
+        return int(cur.lastrowid)
+    finally:
+        conn.close()
+
+
+def set_alert_sent(alert_id: int, sent_to: int) -> None:
+    conn = connect()
+    try:
+        conn.execute("UPDATE alerts SET sent_to = ? WHERE id = ?", (sent_to, alert_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def alert_logged(kind: str, ref_id: int) -> bool:
+    """Was a decision about this item already made? (stops repeat bill alerts)"""
+    conn = connect()
+    try:
+        return conn.execute("SELECT 1 FROM alerts WHERE kind = ? AND ref_id = ?",
+                            (kind, ref_id)).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def unpaid_bills_due_by(last_day: str) -> list:
+    """Pending bills due on or before `last_day` (YYYY-MM-DD)."""
+    conn = connect()
+    try:
+        return conn.execute("SELECT * FROM bills WHERE status = 'pending' AND due_date IS NOT NULL "
+                            "AND due_date <= ? AND doc_type != 'test'", (last_day,)).fetchall()
     finally:
         conn.close()

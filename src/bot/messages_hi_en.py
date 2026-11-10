@@ -45,6 +45,7 @@ HELP = (
     "🎤 You can also send a voice note in Hindi or English.\n\n"
     "👉 Just forward the message, send a photo, or speak.\n"
     "💊 /addmed — दवा और समय जोड़ें / add a medicine and its times · /meds — your list\n"
+    "👨‍👩‍👧 /family — परिवार को जोड़ें / link a family member for alerts\n"
     "Type /help any time to see this list again."
 )
 
@@ -463,3 +464,129 @@ def rx_saved(names: list) -> str:
     return ("✅ सेव हो गया, रिमाइंडर लग गए / Saved — reminders are set:\n"
             + "\n".join(f"• {n}" for n in names)
             + "\n\n📋 सूची / Your list: /meds")
+
+
+# --- Family linking + alerts (Phase 7) ---
+# Alerts use "they": we never guess anyone's gender.
+FAMILY_DEFAULT_LABEL = "आपके परिवार के सदस्य / your family member"
+
+_SCAM_KIND = {
+    "kyc": "bank/KYC", "electricity": "electricity bill", "digital_arrest": "fake police / digital arrest",
+    "lottery": "lottery/prize", "job": "fake job", "courier": "courier/parcel",
+    "upi_request": "UPI payment", "loan": "loan", "investment": "investment",
+    "otp": "OTP", "govt_scheme": "fake government scheme", "sextortion": "threat",
+}
+
+
+def family_code(code: str) -> str:
+    return (f"👨‍👩‍👧 आपका परिवार कोड / Your family code: {code}\n\n"
+            "इसे अपने परिवार के सदस्य को भेजें। वे इस बॉट में लिखें:\n"
+            f"/join {code} पापा   (आपको क्या बुलाते हैं, वह भी लिख सकते हैं)\n\n"
+            "Send this code to your family member. In this bot they type:\n"
+            f"/join {code} Papa   (optionally with what they call you)\n\n"
+            "⏰ कोड 24 घंटे चलेगा। जुड़ने से पहले मैं आपसे पूछूँगा। / The code works for 24 hours. "
+            "I'll ask you before anyone is linked.")
+
+
+JOIN_USAGE = ("👨‍👩‍👧 परिवार से जुड़ने के लिए उनका कोड लिखें / To link with your family member, type their code:\n"
+              "/join 123456 Papa\n"
+              "(कोड उन्हें /family लिखकर मिलेगा / they get the code by typing /family)")
+JOIN_BAD_CODE = "❌ यह कोड सही नहीं है या पुराना हो गया। / That code is wrong or has expired."
+JOIN_TOO_MANY = "⏳ बहुत बार गलत कोड। एक घंटे बाद कोशिश करें। / Too many wrong codes. Please try again in an hour."
+JOIN_OWN_CODE = "🙂 यह आपका अपना कोड है — इसे परिवार को भेजें। / That's your own code — send it to your family."
+JOIN_ALREADY = "✅ आप पहले से जुड़े हुए हैं। / You're already linked."
+JOIN_WAITING = ("⏳ अनुरोध भेज दिया। उनकी मंज़ूरी के बाद आपको अलर्ट मिलेंगे।\n"
+                "Request sent. You'll get alerts once they approve.")
+BTN_ALLOW = "✅ हाँ, जोड़ें / Allow"
+BTN_DENY = "❌ नहीं / Don't allow"
+LINK_DENIED_ELDER = "ठीक है, नहीं जोड़ा। / OK, not linked."
+LINK_DENIED_MEMBER = "❌ आपका अनुरोध मंज़ूर नहीं हुआ। / Your request was not approved."
+LINK_GONE = "यह अनुरोध अब मौजूद नहीं है। / This request no longer exists."
+
+# Told to the elderly user whenever their family was alerted (transparency).
+FAMILY_INFORMED = "👨‍👩‍👧 मैंने आपके परिवार को भी बता दिया है। / I've also let your family know."
+
+
+def link_request(member_name: str) -> str:
+    return (f"👨‍👩‍👧 {member_name} आपके बारे में अलर्ट पाना चाहते हैं (जैसे धोखाधड़ी, छूटी दवा, बकाया बिल)।\n"
+            "क्या आप इसकी अनुमति देते हैं?\n\n"
+            f"{member_name} wants to get alerts about you (for example a likely scam, a missed "
+            "medicine or an unpaid bill). Do you allow this?")
+
+
+def link_approved_elder(member_name: str) -> str:
+    return (f"✅ {member_name} जुड़ गए। हटाने के लिए /family देखें।\n"
+            f"{member_name} is now linked. To remove them, see /family.")
+
+
+def link_approved_member(label: str) -> str:
+    return (f"✅ आप {label} से जुड़ गए। ज़रूरत पड़ने पर मैं आपको बताऊँगा: बड़ा धोखा, छूटी दवा, बकाया बिल।\n"
+            f"You're now linked to {label}. I'll alert you when it matters: a likely scam, "
+            "a missed medicine, or a bill due soon and unpaid.")
+
+
+def family_overview(fam, members, elders, pending) -> str:
+    lines = ["👨‍👩‍👧 परिवार / Family", ""]
+    n = 0
+    if members:
+        lines.append("आपके बारे में अलर्ट पाते हैं / Get alerts about you:")
+        for m in members:
+            n += 1
+            lines.append(f"{n}. {m['member_name']}")
+    if elders:
+        lines.append("आप इनके अलर्ट पाते हैं / You get alerts about:")
+        for e in elders:
+            n += 1
+            lines.append(f"{n}. {e['elder_label']}")
+    if pending:
+        lines.append(f"⏳ मंज़ूरी बाकी / Waiting for approval: {', '.join(p['member_name'] for p in pending)}")
+    if not (members or elders or pending):
+        lines.append("अभी कोई जुड़ा नहीं है। / Nobody is linked yet.")
+    if fam and fam["code"]:
+        lines += ["", f"🔑 कोड / Code: {fam['code']} (24 घंटे / 24 hours)"]
+    lines += ["", "➕ नया कोड / New code: /family code",
+              "🔗 किसी के कोड से जुड़ें / Join someone: /join 123456",
+              "🗑️ हटाएँ / Remove: /unlink 1", "⚙️ अलर्ट सेटिंग / Alert settings: /alerts"]
+    return "\n".join(lines)
+
+
+def family_scam_alert(label: str, risk: str, scam_type: str) -> str:
+    kind = _SCAM_KIND.get(scam_type, "")
+    what = f"{kind} " if kind else ""
+    level = "बहुत ख़तरनाक / high risk" if risk == "high" else "संदिग्ध / suspicious"
+    return (f"🚨 {label} को एक {what}धोखाधड़ी वाला मैसेज आया ({level})। उन्हें लिंक न खोलने और कुछ न "
+            "बताने को कहा गया है। आप उन्हें फ़ोन कर सकते हैं।\n"
+            f"{label} received a likely {what}scam ({'high risk' if risk == 'high' else 'suspicious'}). "
+            "They were told not to click or share anything. You may want to call them.")
+
+
+def family_dose_alert(label: str, med_name: str, at) -> str:
+    t = _clock(at)
+    return (f"💊 {label} ने {t} की दवा ({med_name}) लेने की पुष्टि नहीं की। आप हाल पूछ सकते हैं।\n"
+            f"{label} hasn't confirmed their {t} medicine ({med_name}). You may want to check on them.")
+
+
+def family_bill_alert(label: str, doc_type: str, amount, due_date: str) -> str:
+    # Labels are "Hindi / English": use each half in its own language's sentence.
+    bill_hi, _, bill_en = BILL_TYPE_LABELS.get(doc_type, BILL_TYPE_LABELS["other"]).partition(" / ")
+    due = nice_date(date.fromisoformat(due_date)) if due_date else "?"
+    return (f"🧾 {label} का {bill_hi} {rupees(amount)} {due} तक देना है, और अभी भुगतान दर्ज नहीं हुआ।\n"
+            f"{label}'s {bill_en or bill_hi} of {rupees(amount)} is due {due} and isn't marked as paid yet.")
+
+
+def alerts_settings(settings: dict) -> str:
+    on = lambda v: "✅ on" if v else "❌ off"
+    return ("⚙️ परिवार अलर्ट / Family alerts:\n"
+            f"• scam_high — बड़ा धोखा / high-risk scam: {on(settings['scam_high'])}\n"
+            f"• scam_medium_below_conf — संदिग्ध और अनिश्चित / medium risk when unsure (confidence below): "
+            f"{settings['scam_medium_below_conf']}\n"
+            f"• missed_dose — छूटी दवा / missed medicine: {on(settings['missed_dose'])}\n"
+            f"• bill_due_days — बकाया बिल / unpaid bill due within (days): {settings['bill_due_days']}\n"
+            f"• fake_news — झूठी खबर / fake news: {on(settings['fake_news'])}\n\n"
+            "बदलने के लिए / To change: /alerts fake_news on  ·  /alerts bill_due_days 3")
+
+
+ALERTS_ONLY_ELDER = ("⚙️ अलर्ट सेटिंग वही बदल सकते हैं जिनके बारे में अलर्ट जाते हैं (/family से कोड बनाने वाले)।\n"
+                     "Only the person the alerts are about can change these settings.")
+ALERTS_BAD = "मैं यह सेटिंग नहीं समझा। / I didn't understand that setting.\n"
+

@@ -815,3 +815,121 @@ ollama pull qwen2.5:3b
 **Why:** the prescription rule needed two different kinds of signs (`1-0-1`, `Rx`, `Dr.`, `x 5 days`…). Aditi's real prescription only had `1 BD` / `1 TDS` lines, so Claude decided — classifying it as **"medicine"** (a single strip), and the strip reader reads exactly **one** medicine.
 
 **Fix:** a photo with **several medicines** (two or more `Tab / Cap / Syp / Inj` lines) or **several dosing codes** (`BD`, `OD`, `TDS`…) is a prescription by rule (`router.looks_like_prescription`); Claude's definitions now say "medicine = ONE strip; a LIST of medicines = prescription"; and a safety net in the handler switches any multi-medicine "medicine" to the prescription reader. Verified with the real photo: all 4 medicines listed. 167 tests pass.
+
+---
+
+## ✅ Phase 7 complete – explained simply
+
+**What we built**
+**Family linking and alert policy v1.** The elderly user types `/family` and gets a **6-digit code**; a family member types `/join <code> Papa` in the same bot; the elderly user is asked **"Aditi wants to get alerts about you. ✅ Allow / ❌ Don't allow"** — nothing is shared without ✅. After that, the family member gets a short alert **only when it really matters**: a high-risk scam, an unsure medium-risk scam, a missed medicine, or an unpaid bill due within 2 days. **Every decision — alert or not — is logged with its reason**, which becomes data for the PhD research on *learning* when to involve family.
+
+**How it works (step by step)**
+1. `/family` → a code made with Python's `secrets` (not guessable like `random`), valid 24 h. Wrong codes are limited to 5 per hour, so nobody can try all 1,000,000.
+2. `/join 926914 Papa` → a **pending** link → the elderly user gets the Allow / Don't-allow buttons (consent) → approved links only.
+3. Whenever something happens, the **alert policy** (plain rules, no AI) decides:
+
+| Event | Alert family? | Reason logged (example) |
+|---|---|---|
+| scam, risk high | ✅ | "high risk scam" |
+| scam, risk medium, confidence < 0.6 | ✅ | "medium risk with low confidence (0.45 < 0.6)" |
+| scam, risk medium, confident | ❌ | "medium risk, confident (0.80 >= 0.6): user was warned" |
+| missed dose | ✅ | "missed dose" |
+| unpaid bill due within 2 days (checked after the user's own 10 AM reminder) | ✅ once | "unpaid bill due in 1 day(s) (within 2 days)" |
+| fake news | ❌ unless opted in | "fake news: explained to the user only (default)" |
+| alert wanted but nobody linked | ❌ | "… — but no family member is linked" |
+
+4. The notifier sends the alert to every **approved** member, e.g. *"Papa received a likely bank/KYC scam (high risk). They were told not to click or share anything. You may want to call them."* — and tells the elderly user *"I've also let your family know."* (transparency).
+5. Each family can change its rules: `/alerts fake_news on`, `/alerts bill_due_days 3` (stored as JSON in SQLite).
+
+**Real-life analogy**
+Like giving a trusted neighbour a **spare key with rules**: you decide who gets it (code + your "yes"), and they're only called for real emergencies (smoke alarm, a missed medicine, an overdue bill) — not every time the doorbell rings. And a notebook by the door records every time the neighbour was or wasn't called, and why.
+
+**Technologies used and why**
+| Technology | What it is (simple words) | Why we used it here |
+|---|---|---|
+| `secrets` module | Python's tool for unguessable random numbers | Family codes can't be predicted |
+| SQLite tables `families`, `family_links`, `alerts` | The bot's notebook | Links survive restarts; every decision is stored for research and the dashboard |
+| JSON settings per family | Text that stores a small dictionary | Each family can switch rules on/off without code changes |
+| Telegram inline buttons | Buttons under a message | One-tap consent: Allow / Don't allow |
+| JobQueue (every 10 min) | Background timer | Checks unpaid bills due soon |
+| pytest | Automatic checks | Every policy rule has a test (planner requirement) |
+
+**Safety & privacy choices**
+- Consent twice: the `/start` consent already says family may get alerts, and each link needs the elderly user's ✅.
+- Alerts never include the message text or personal numbers — just what kind of problem it was.
+- Alerts say "they", never a guessed gender.
+- Either side can stop a link: `/unlink 1`.
+- Only the elderly user can change their alert settings.
+
+**Files created or changed**
+- `src/family/alert_policy.py` — **new**: the v1 rules + per-family settings.
+- `src/family/linking.py` — **new**: codes, `/join` checks, guessing limit.
+- `src/family/notifier.py` — **new**: policy → log decision → send to approved members.
+- `src/core/store.py` — **changed**: `families`, `family_links`, `alerts` tables.
+- `src/bot/handlers.py` — **changed**: `/family`, `/join`, `/unlink`, `/alerts`, Allow/Deny buttons, scam → family alert.
+- `src/scheduler/medicine_reminders.py` — **changed**: missed dose → family alert.
+- `src/scheduler/reminders.py` — **changed**: unpaid bill due soon → family alert (once).
+- `src/bot/messages_hi_en.py`, `src/bot/main.py` — alert texts, `/family` in the menu and `/help`.
+- `tests/test_alert_policy.py` — **new**, 17 tests (every rule, linking, logging).
+- Also: `router.looks_like_prescription` fix (prescription without `/addmed` read only one medicine).
+
+**What I already verified for you** ✅ 184/184 tests pass · two-person simulation: `/family` → `/join … Papa` → Allow → forwarded SBI scam → Ramesh 🔴 + "I've let your family know", Aditi gets the scam alert · normal message → no alert · missed dose → Aditi alerted · bill due tomorrow → Aditi alerted once · decision log has the reasons.
+
+**How to test it yourself (Checkpoint 7, needs 2 Telegram accounts)**
+```bash
+cd /Users/apple/security && source venv/bin/activate && python -m pytest tests/test_alert_policy.py -q
+```
+Expect: `17 passed`.
+
+```bash
+cd /Users/apple/security && source venv/bin/activate && python -m src.bot.main
+```
+1. **Parent phone:** `/start` → `/agree` → `/family` → note the code.
+2. **Child phone:** open the same bot → `/join <code> Papa`.
+3. **Parent phone:** tap **✅ Allow**.
+4. **Parent:** forward a scam message → 🔴 + "I've let your family know"; **child** gets the alert.
+5. **Parent:** `/testdose` → don't tap ✅ → ~3 min later the **child** gets "hasn't confirmed their medicine".
+6. **Parent:** a normal message → the child gets **nothing**.
+7. See the decision log:
+```bash
+cd /Users/apple/security && sqlite3 -header saathi.db "select kind, decision, reason, sent_to from alerts"
+```
+
+**Full system diagram (end of Day 1)**
+```
+                       ┌──────────── ELDERLY USER (Telegram) ────────────┐
+                       │ text · photo · voice · /addmed · /family · ✅    │
+                       └───────────────────────┬──────────────────────────┘
+                                               ▼
+          UNDERSTAND: hybrid OCR (Tesseract → masked photo → Claude) · Whisper · language
+                                               ▼
+                         REDACT (phone, account, Aadhaar, PAN, card, OTP, UPI)
+                                               ▼
+     ROUTER: rules first (scam / bill / receipt / prescription / medicine / chat / follow-up)
+             → Claude haiku for unclear cases  (→ Ollama backup if Claude is at its limit)
+          ┌───────────┬────────────┬──────────────┬───────────────┬────────────┐
+          ▼           ▼            ▼              ▼               ▼            ▼
+       SCAM        BILL /       MEDICINE      PRESCRIPTION      CHAT       other
+     rules +       RECEIPT      strip label   sonnet on masked  helper     "looks like…"
+     Claude        amount, due  → in list?    photo → ⚠️ lines   (safe:     (fact-check:
+     🟢🟡🔴          date         doctor line   → corrections     no phone   Phase 8)
+          │           │                         → ✅ Save         numbers)
+          │           ▼                              ▼
+          │     bills + reminders            medicines + doses
+          │           │  JobQueue every 30 s / 10 min │
+          │           ▼                              ▼
+          │   ⏰ [Paid][Later]                 💊 [✅ Taken] → no ✅ in 30 min = MISSED
+          │           │                              │
+          ▼           ▼                              ▼
+     ┌──────────────────────── ALERT POLICY v1 (rules, per-family JSON) ─────────┐  ← NEW
+     │ high risk · medium+unsure · missed dose · unpaid bill ≤2 days · fake news? │  ← NEW
+     └───────────────┬──────────────────────────────────────┬──────────────────────┘
+                     ▼                                      ▼
+          alerts table: EVERY decision + reason      NOTIFIER → approved family only  ← NEW
+          (PhD: learned deferral policy, RQ2)        "Papa received a likely KYC scam…"
+                                                            ▼
+                                     ┌──── FAMILY MEMBER (Telegram) ────┐  ← NEW
+                                     │ /join <code> · gets short alerts  │
+                                     └───────────────────────────────────┘
+```
+

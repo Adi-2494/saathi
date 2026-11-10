@@ -19,6 +19,7 @@ _MENU = [
     BotCommand("help", "मैं क्या कर सकता हूँ / What I can do"),
     BotCommand("addmed", "दवा जोड़ें / Add a medicine"),
     BotCommand("meds", "आपकी दवाइयाँ / Your medicines"),
+    BotCommand("family", "परिवार जोड़ें / Link family for alerts"),
     BotCommand("cancel", "रोकें / Stop"),
 ]
 

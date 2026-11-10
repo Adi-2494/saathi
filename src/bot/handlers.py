@@ -6,10 +6,12 @@ echo back "I read: ...".
 Phase 4: scam helper. Phase 5: bill helper + "Paid / Remind later" buttons.
 Phase 6: medicine helper, /addmed /meds /delmed, dose reminders with "Taken",
          prescriptions -> medicines + times (confirmed by the user before saving).
+Phase 7: /family /join /unlink /alerts, approval buttons, family alerts.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -27,6 +29,7 @@ from telegram.ext import (
 )
 
 from ..core import config, llm, redact, store
+from ..family import alert_policy, linking, notifier
 from ..helpers import bill, chat, medicine, prescription, scam
 from ..router import router
 from ..scheduler import medicine_reminders, reminders
@@ -170,6 +173,12 @@ async def _dispatch(update: Update, context: ContextTypes.DEFAULT_TYPE, msg: Mes
         body = M.scam_reply(verdict, target.language)
         summary = (f"Checked a message for scams: {verdict.risk} risk"
                    f" ({verdict.scam_type}). Reasons: {'; '.join(verdict.reasons[:3])}")
+        # Alert policy v1: maybe tell the family (always logged, alert or not).
+        try:
+            if await notifier.scam_checked(context.bot, update.effective_user.id, verdict):
+                body += f"\n\n{M.FAMILY_INFORMED}"
+        except Exception:
+            log.exception("family scam alert failed")
     elif result.type == "bill_or_letter":
         body, keyboard, b = await _handle_bill(update, target)
         summary = (f"Read a {b.doc_type}: amount {b.amount}, due date {b.due_date}"
@@ -435,7 +444,7 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 _COMMAND_ALIASES = {
     "med": "meds", "medicine": "meds", "medicines": "meds", "dawai": "meds", "dawa": "meds",
     "list": "meds", "add": "addmed", "addmedicine": "addmed", "adddawai": "addmed",
-    "stop": "cancel",
+    "stop": "cancel", "parivar": "family", "families": "family",
 }
 
 
@@ -445,7 +454,8 @@ async def unknown_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
     word = update.message.text.split()[0].lstrip("/").split("@")[0].lower()
     context.args = update.message.text.split()[1:]
-    target = {"meds": meds, "addmed": addmed, "cancel": cancel}.get(_COMMAND_ALIASES.get(word, ""))
+    target = {"meds": meds, "addmed": addmed, "cancel": cancel,
+              "family": family}.get(_COMMAND_ALIASES.get(word, ""))
     if target:
         await target(update, context)
     else:
@@ -508,6 +518,135 @@ async def on_dose_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             await query.answer(M.ERROR, show_alert=True)
         except Exception:
             pass
+
+
+# --------------------------------------------------------------------------- #
+# Family linking (Phase 7)
+# --------------------------------------------------------------------------- #
+def _name(update: Update) -> str:
+    u = update.effective_user
+    return (u.full_name or u.first_name or "Family member") if u else "Family member"
+
+
+async def family(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/family — your family code (made on first use; '/family code' for a new one)
+    and who is linked."""
+    if not update.message:
+        return
+    if not _consented(update, context):
+        await update.message.reply_text(M.PLEASE_AGREE)
+        return
+    uid = update.effective_user.id
+    fam = store.get_family(uid)
+    wants_code = bool(context.args) and context.args[0].lower() in ("code", "new", "naya")
+    if fam is None or wants_code or (fam["code_expires"] or 0) < time.time():
+        code = linking.new_code(uid, update.effective_chat.id, update.effective_user.first_name or "")
+        await update.message.reply_text(M.family_code(code))
+        fam = store.get_family(uid)
+    await update.message.reply_text(M.family_overview(
+        fam, store.links_of_elder(uid), store.links_of_member(uid),
+        store.links_of_elder(uid, status="pending")))
+
+
+async def join(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/join <code> [what you call them] — ask to get alerts about a family member."""
+    if not update.message:
+        return
+    if not context.args:
+        await update.message.reply_text(M.JOIN_USAGE)
+        return
+    code, label = context.args[0], " ".join(context.args[1:])
+    status, fam, link_id = linking.join(code, update.effective_user.id, update.effective_chat.id,
+                                        _name(update), label)
+    if status != "ok":
+        await update.message.reply_text({
+            "bad_code": M.JOIN_BAD_CODE, "too_many_tries": M.JOIN_TOO_MANY,
+            "own_code": M.JOIN_OWN_CODE, "already_linked": M.JOIN_ALREADY}[status])
+        return
+    # Consent: the elderly user must approve before anything is shared.
+    await context.bot.send_message(
+        fam["elder_chat_id"], M.link_request(_name(update)),
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton(M.BTN_ALLOW, callback_data=f"fam:allow:{link_id}"),
+            InlineKeyboardButton(M.BTN_DENY, callback_data=f"fam:deny:{link_id}")]]))
+    await update.message.reply_text(M.JOIN_WAITING)
+
+
+async def on_family_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """"✅ Allow" / "❌ Don't allow" on a link request (callback fam:<action>:<link id>)."""
+    query = update.callback_query
+    try:
+        _, action, raw_id = query.data.split(":")
+        link = store.get_link(int(raw_id))
+        # Only the elderly user the request is about can answer it.
+        if link is None or link["elder_user_id"] != update.effective_user.id:
+            await query.answer(M.LINK_GONE, show_alert=True)
+            return
+        await query.answer()
+        await query.edit_message_reply_markup(None)
+        if action == "allow":
+            store.set_link_status(link["id"], "approved")
+            await query.message.reply_text(M.link_approved_elder(link["member_name"]))
+            await context.bot.send_message(link["member_chat_id"],
+                                           M.link_approved_member(link["elder_label"] or M.FAMILY_DEFAULT_LABEL))
+        else:
+            store.set_link_status(link["id"], "rejected")
+            await query.message.reply_text(M.LINK_DENIED_ELDER)
+            await context.bot.send_message(link["member_chat_id"], M.LINK_DENIED_MEMBER)
+    except Exception:
+        log.exception("family button failed")
+        try:
+            await query.answer(M.ERROR, show_alert=True)
+        except Exception:
+            pass
+
+
+async def unlink(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/unlink <number from /family> — stop a link (either side can)."""
+    if not update.message:
+        return
+    uid = update.effective_user.id
+    links = store.links_of_elder(uid) + store.links_of_member(uid)
+    try:
+        link = links[int((context.args or [""])[0]) - 1]
+    except (ValueError, IndexError):
+        await update.message.reply_text(M.family_overview(
+            store.get_family(uid), store.links_of_elder(uid), store.links_of_member(uid), []))
+        return
+    store.set_link_status(link["id"], "removed")
+    who = link["member_name"] if link["elder_user_id"] == uid else link["elder_label"]
+    await update.message.reply_text(f"🗑️ हटा दिया / Removed: {who}")
+
+
+async def alerts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/alerts [setting value] — show or change this family's alert policy."""
+    if not update.message:
+        return
+    fam = store.get_family(update.effective_user.id)
+    if fam is None:
+        await update.message.reply_text(M.ALERTS_ONLY_ELDER)
+        return
+    settings = alert_policy.settings_from_json(fam["settings"])
+    if len(context.args or []) == 2:
+        key, raw = context.args[0].lower(), context.args[1].lower()
+        kind = alert_policy.EDITABLE.get(key)
+        try:
+            if kind is bool:
+                if raw not in ("on", "off"):
+                    raise ValueError
+                settings[key] = raw == "on"
+            elif kind in (int, float):
+                value = kind(raw)
+                if not (0 <= value <= (1 if kind is float else 30)):
+                    raise ValueError
+                settings[key] = value
+            else:
+                raise ValueError
+            store.set_family_settings(fam["elder_user_id"], json.dumps(settings))
+        except ValueError:
+            await update.message.reply_text(M.ALERTS_BAD + M.alerts_settings(settings))
+            return
+    await update.message.reply_text(M.alerts_settings(settings))
 
 
 # --------------------------------------------------------------------------- #
@@ -650,6 +789,11 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("cancel", cancel))
     app.add_handler(CallbackQueryHandler(on_dose_button, pattern=r"^dose:"))
     app.add_handler(CallbackQueryHandler(on_rx_button, pattern=r"^rx:"))
+    app.add_handler(CommandHandler("family", family))
+    app.add_handler(CommandHandler("join", join))
+    app.add_handler(CommandHandler("unlink", unlink))
+    app.add_handler(CommandHandler("alerts", alerts))
+    app.add_handler(CallbackQueryHandler(on_family_button, pattern=r"^fam:"))
     # Non-command text:
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     app.add_handler(MessageHandler(filters.PHOTO, on_photo))
@@ -661,3 +805,5 @@ def register(app: Application) -> None:
     app.job_queue.run_repeating(reminders.send_due_reminders, interval=30, first=10)
     # Medicine doses: create today's doses, send due ones, record missed ones.
     app.job_queue.run_repeating(medicine_reminders.run_dose_checks, interval=30, first=15)
+    # Family alert for unpaid bills due soon (checked every 10 minutes).
+    app.job_queue.run_repeating(reminders.check_bills_for_family, interval=600, first=60)

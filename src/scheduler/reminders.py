@@ -22,6 +22,7 @@ from telegram.ext import ContextTypes
 
 from ..bot import messages_hi_en as M
 from ..core import config, store
+from ..family import notifier
 
 log = logging.getLogger(__name__)
 
@@ -91,3 +92,26 @@ async def send_due_reminders(context: ContextTypes.DEFAULT_TYPE) -> None:
             log.exception("reminder %s failed; will retry", row["reminder_id"])
             continue
         store.mark_reminder_sent(row["reminder_id"])
+
+
+async def check_bills_for_family(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """JobQueue callback: unpaid bills due within the family's window -> alert once.
+
+    Runs only from 2 hours after the reminder hour, so the user first gets their
+    own reminder (and a chance to tap "Paid") before the family is involved.
+    """
+    now = now_local()
+    if now.hour < config.REMINDER_HOUR + 2:
+        return
+    try:
+        # 30 days ahead covers any family's bill_due_days; the policy decides.
+        last_day = (now.date() + timedelta(days=30)).isoformat()
+        for bill in store.unpaid_bills_due_by(last_day):
+            days_left = (date.fromisoformat(bill["due_date"]) - now.date()).days
+            if days_left < 0 or store.alert_logged("bill_due", bill["id"]):
+                continue
+            settings = notifier.settings_for(bill["user_id"])
+            if days_left <= int(settings["bill_due_days"]):
+                await notifier.bill_due(context.bot, bill["user_id"], bill, days_left)
+    except Exception:
+        log.exception("family bill check failed")

@@ -20,6 +20,7 @@ from telegram.ext import ContextTypes
 
 from ..bot import messages_hi_en as M
 from ..core import config, store
+from ..family import notifier
 from .reminders import TZ, now_local
 
 log = logging.getLogger(__name__)
@@ -71,6 +72,8 @@ async def run_dose_checks(context: ContextTypes.DEFAULT_TYPE) -> None:
                 store.set_dose(d["id"], status="missed")
                 log.info("dose %s missed (%s)", d["id"], d["name"])
                 await _send(context, d["chat_id"], M.dose_missed(d["name"], at), d["id"])
+                # Alert policy v1: a missed dose -> tell the family.
+                await notifier.dose_missed(context.bot, d["user_id"], d["id"], d["name"], at)
             else:
                 store.set_dose(d["id"], status="not_sent")
     except Exception:

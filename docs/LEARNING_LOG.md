@@ -953,3 +953,19 @@ When someone forwards "news", the bot looks it up in a **database of real fact-c
 **Files:** `scripts/fetch_factchecks_google_api.py` → `data/factchecks/factchecks.jsonl`; `scripts/build_factcheck_index.py` → `data/factchecks/chroma/`; `src/helpers/factcheck.py`; `tests/test_factcheck.py`.
 
 **Verified:** with sample records, a reworded English forward, a Hindi translation and a "₹500 star note" forward all matched the right fact-check; "Jio raised prices" (same topic, different claim) and an unrelated true fact → "couldn't verify".
+
+---
+
+## 🛠️ Phase 9 (part 1) – the measuring tools, explained simply
+
+**What we built:** an exam for the bot.
+- **Question paper:** you collect ~150 real messages and photos into CSV files (templates in `data/templates/`, rules in `docs/LABELLING_GUIDE.md`).
+- **Answer key:** for each one you write the right answer: what type it is, how risky, and what the bot should do (`explain` / `warn` / `involve_family`).
+- **Checking the paper:** `build_golden_set.py` masks personal details, `dedupe_and_split.py` removes near-copies and keeps the 2 oldest examples per type aside for Claude's prompts (so the bot never sees test questions in advance), `validate_golden_set.py` checks everything and measures how much two labellers agree (**Cohen's kappa**: 1 = always agree, 0 = like guessing).
+- **Marking:** `eval/run_eval.py` runs every item through the same code as the bot and fills a results table, with each metric explained in one line, plus 5 example mistakes.
+
+**Analogy:** a driving test. The route (golden set) is fixed in advance and the examiner never shows it to the learner; the score sheet has separate boxes for steering (router), braking (scam warnings), false alarms, and so on.
+
+**First finding (5-item smoke test):** a genuine bank debit SMS was routed as a "bill". Real data will show how common that is.
+
+**Waiting for:** the real data collection (Aditi), then the full run.

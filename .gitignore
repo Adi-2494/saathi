@@ -33,3 +33,6 @@ models/
 
 # --- Fact-check vector index (rebuilt by scripts/build_factcheck_index.py) ---
 data/factchecks/chroma/
+
+# --- Evaluation outputs that contain item texts ---
+eval/results/predictions.jsonl

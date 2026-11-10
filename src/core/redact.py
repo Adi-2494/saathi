@@ -147,3 +147,21 @@ def remove_unverified_contacts(text: str) -> str:
         return m.group(0) if any(a in m.group(0).lower() for a in _ALLOWED_CONTACTS) else _SAFE_CONTACT
 
     return _AI_URL.sub(url, _AI_PHONE.sub(phone, text or ""))
+
+
+# --------------------------------------------------------------------------- #
+# Flags from ALREADY-redacted text (golden set / evaluation, Phase 9)
+# --------------------------------------------------------------------------- #
+_TOKEN_FLAGS = {
+    "upi": re.compile(r"\[UPI:(?:personal|merchant)\]"),
+    "pan": re.compile(r"\[PAN\]"), "card": re.compile(r"\[CARD\]"),
+    "aadhaar": re.compile(r"\[AADHAAR\]"), "otp": re.compile(r"\[OTP\]"),
+    "phone": re.compile(r"\[PHONE\]"), "account": re.compile(r"\[ACCOUNT\]"),
+    "link": re.compile(r"[\w-]+\[\.\][\w-]+"),           # a defanged domain
+}
+
+
+def flags_from_redacted(text: str) -> Dict[str, bool]:
+    """The same scam-signal flags `redact()` returns, read back from the tokens of
+    text that was redacted earlier (golden items are stored redacted)."""
+    return {name: True for name, rx in _TOKEN_FLAGS.items() if rx.search(text or "")}

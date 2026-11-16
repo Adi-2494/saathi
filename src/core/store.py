@@ -149,6 +149,27 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
                ts            REAL
            )"""
     )
+    # --- Learning loop: scam / fact-check answers to learn from ---
+    # Only REDACTED text is stored. A human reviews every row
+    # (scripts/review_scam_lessons.py) before anything changes the bot.
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS scam_lessons (
+               id         INTEGER PRIMARY KEY AUTOINCREMENT,
+               user_id    INTEGER,
+               kind       TEXT,      -- scam | fake_news
+               source     TEXT,      -- feedback_wrong | feedback_right | rules_missed
+               text       TEXT,      -- redacted message text
+               bot_risk   TEXT,      -- what the bot answered (risk or fact-check verdict)
+               rule_risk  TEXT,
+               llm_risk   TEXT,
+               scam_type  TEXT,
+               details    TEXT,      -- JSON: signals, reasons
+               status     TEXT DEFAULT 'pending',  -- pending | confirmed | pattern_added |
+                                                   -- example_added | not_scam | skipped
+               note       TEXT,
+               ts         REAL
+           )"""
+    )
     conn.commit()
 
 
@@ -554,5 +575,51 @@ def unpaid_bills_due_by(last_day: str) -> list:
     try:
         return conn.execute("SELECT * FROM bills WHERE status = 'pending' AND due_date IS NOT NULL "
                             "AND due_date <= ? AND doc_type != 'test'", (last_day,)).fetchall()
+    finally:
+        conn.close()
+
+
+
+# --- Learning loop ---
+def add_lesson(user_id: int, kind: str, source: str, text: str, bot_risk: str = "",
+               rule_risk: str = "", llm_risk: str = "", scam_type: str = "",
+               details_json: str = "{}", status: str = "pending") -> int:
+    conn = connect()
+    try:
+        cur = conn.execute(
+            "INSERT INTO scam_lessons (user_id, kind, source, text, bot_risk, rule_risk, llm_risk, "
+            "scam_type, details, status, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, kind, source, text, bot_risk, rule_risk, llm_risk, scam_type,
+             details_json, status, time.time()))
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def lessons(status: str = "pending") -> list:
+    conn = connect()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM scam_lessons WHERE status = ? ORDER BY id", (status,))]
+    finally:
+        conn.close()
+
+
+def lesson_counts() -> dict:
+    conn = connect()
+    try:
+        return {r[0]: r[1] for r in conn.execute(
+            "SELECT status, COUNT(*) FROM scam_lessons GROUP BY status")}
+    finally:
+        conn.close()
+
+
+def set_lesson_status(lesson_id: int, status: str, note: str = "") -> None:
+    conn = connect()
+    try:
+        conn.execute("UPDATE scam_lessons SET status = ?, note = ? WHERE id = ?",
+                     (status, note, lesson_id))
+        conn.commit()
     finally:
         conn.close()

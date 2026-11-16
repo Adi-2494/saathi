@@ -162,3 +162,29 @@ def test_failed_items_are_counted_not_crashing():
     items = [{"id": "a", "true_type": "normal", "input_type": "text", "text": "x", "risk": "none", "correct_action": "explain"}]
     r = run_eval.compute(items, [{"id": "a", "error": "boom"}])
     assert r["n_failed"] == 1 and r["n_evaluated"] == 0
+
+
+def test_build_reads_phase0_sheets_and_skips_comments_and_placeholders(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, "GOLDEN_DIR", tmp_path)
+    (tmp_path / "audio").mkdir()
+    (tmp_path / "audio" / "v1.ogg").write_bytes(b"x")
+    fake, voice = tmp_path / "fake.csv", tmp_path / "voice.csv"
+    _write(fake, ["id", "text", "verdict", "source_name", "source_url", "original_date",
+                  "collected_on", "language", "golden_role"], [
+        ["# verdict one of: ..."],
+        ["", "Free laptops", "false", "PIB", "https://example.pib.gov.in/1", "", "2026-10-27", "en", "db"],
+        ["", "Cancel twice at ATM", "false", "Vishvas", "https://vishvasnews.com/atm", "", "2026-11-01", "en", "matchable"],
+        ["", "Turmeric at 3 AM", "unverified", "WhatsApp", "", "", "2026-11-01", "en", "unverifiable"],
+        ["", "In the database already", "false", "Alt News", "https://altnews.in/x", "", "2026-11-01", "en", "db"],
+    ])
+    _write(voice, ["file", "transcript", "intended_type", "language", "consent_note", "collected_on"], [
+        ["v1.ogg", "Beta yeh bank wale ka message hai", "scam", "hinglish", "Mausi agreed", "2026-11-01"],
+    ])
+    items, problems = B.build([(fake, B.from_fake_news), (voice, B.from_voice)])
+    assert len(problems) == 1 and "placeholder" in problems[0]        # the example.* row
+    facts = {i["text"]: i["expected_facts"] for i in items if i["true_type"] == "fake_news"}
+    assert facts == {"Cancel twice at ATM": {"factcheck_verdict": "false",
+                                             "factcheck_url": "https://vishvasnews.com/atm"},
+                     "Turmeric at 3 AM": {"factcheck_verdict": "unverifiable", "factcheck_url": ""}}
+    v = next(i for i in items if i["input_type"] == "voice")
+    assert v["file"] == "audio/v1.ogg" and v["scam_type"] == "other" and v["true_type"] == "scam"

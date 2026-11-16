@@ -41,7 +41,10 @@ def _defang_url(match: re.Match) -> str:
     # Drop scheme and anything from the first slash onward.
     no_scheme = re.sub(r"^[a-zA-Z]+://", "", url)
     domain = no_scheme.split("/")[0].split("?")[0]
-    return domain.replace(".", "[.]")
+    # An app file (.apk) from a link can take over the phone and empty the bank
+    # account: keep that fact even though the rest of the link is dropped.
+    apk = " [APK file]" if re.search(r"\.apk\b", no_scheme, re.IGNORECASE) else ""
+    return domain.replace(".", "[.]") + apk
 
 
 # --- Ordered patterns. Order matters: specific/long patterns run before generic ones. ---
@@ -86,6 +89,9 @@ def redact(text: str) -> Tuple[str, Dict[str, bool]]:
 
     flags: Dict[str, bool] = {}
     out = text
+
+    if re.search(r"(?:https?://|www\.)\S+\.apk\b", text, re.IGNORECASE):
+        flags["apk"] = True
 
     # Apply the ordered rules.
     for name, pattern, repl in _RULES:
@@ -158,6 +164,7 @@ _TOKEN_FLAGS = {
     "aadhaar": re.compile(r"\[AADHAAR\]"), "otp": re.compile(r"\[OTP\]"),
     "phone": re.compile(r"\[PHONE\]"), "account": re.compile(r"\[ACCOUNT\]"),
     "link": re.compile(r"[\w-]+\[\.\][\w-]+"),           # a defanged domain
+    "apk": re.compile(r"\[APK file\]"),
 }
 
 

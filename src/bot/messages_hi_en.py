@@ -15,6 +15,7 @@ CONSENT = (
     "⚠️ ज़रूरी बात: अगर कोई खतरे वाली या ज़रूरी स्थिति हो, तो मैं आपके परिवार के "
     "किसी सदस्य को सूचना (alert) भेज सकता हूँ, ताकि वे आपकी मदद कर सकें।\n\n"
     "मैं कभी भी दवा या इलाज की सलाह नहीं देता — उसके लिए हमेशा अपने डॉक्टर से पूछें।\n\n"
+    "नए धोखों से सीखने के लिए, धोखाधड़ी वाले कुछ मैसेज (नाम-नंबर छिपाकर) सेव किए जा सकते हैं।\n\n"
     "आगे बढ़ने के लिए /agree टाइप करें। 🙏\n"
     "— — — — —\n"
     "🙏 Hello! I am *Saathi-Rakshak*.\n"
@@ -23,6 +24,7 @@ CONSENT = (
     "⚠️ Important: if something looks risky or urgent, I may send an alert to a "
     "family member so they can help you.\n\n"
     "I never give medical or dosage advice — for that, always ask your doctor.\n\n"
+    "To learn new scam tricks, some scam messages may be saved, with names and numbers hidden.\n\n"
     "Type /agree to continue. 🙏"
 )
 
@@ -473,7 +475,8 @@ FAMILY_DEFAULT_LABEL = "आपके परिवार के सदस्य /
 _SCAM_KIND = {
     "kyc": "bank/KYC", "electricity": "electricity bill", "digital_arrest": "fake police / digital arrest",
     "lottery": "lottery/prize", "job": "fake job", "courier": "courier/parcel",
-    "upi_request": "UPI payment", "loan": "loan", "investment": "investment",
+    "upi_request": "UPI payment", "qr_refund": "QR code / refund", "malicious_link": "dangerous link / app",
+    "fake_shopping": "fake shopping", "loan": "loan", "investment": "investment",
     "otp": "OTP", "govt_scheme": "fake government scheme", "sextortion": "threat",
 }
 
@@ -636,3 +639,15 @@ def family_fake_news_alert(label: str, verdict: str) -> str:
     return (f"📰 {label} को एक {word.split(' / ')[0]} खबर मिली। उन्हें सही जानकारी और लिंक दे दिया गया है।\n"
             f"{label} received a {word.split(' / ')[1]} news forward. They were shown the "
             "fact-check and its link.")
+
+
+
+# --- Learning loop (scam / fact-check feedback) ---
+BTN_FB_UP = "👍 सही / Right"
+BTN_FB_DOWN = "👎 गलत / Wrong"
+FB_THANKS_UP = "🙏 धन्यवाद! / Thank you!"
+FB_THANKS_DOWN = ("🙏 धन्यवाद, मैं इससे सीखूँगा। अगर आपको यह धोखा लगता है, तो पैसे न भेजें, लिंक न खोलें; "
+                  "मदद के लिए 1930 पर कॉल करें।\n"
+                  "Thank you, I'll learn from this. If you think it's a scam, don't pay or click; "
+                  "call 1930 for help.")
+FB_EXPIRED = "⌛ यह बटन पुराना हो गया / This button has expired."

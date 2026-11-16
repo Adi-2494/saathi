@@ -18,7 +18,7 @@ TYPES = ("scam", "fake_news", "bill_or_letter", "medicine", "normal")
 INPUT_TYPES = ("text", "image", "voice")
 LANGS = ("hi", "en", "hinglish")
 SCAM_TYPES = ("kyc", "electricity", "digital_arrest", "lottery", "job", "courier",
-              "upi_request", "loan", "investment", "otp", "govt_scheme", "sextortion", "other")
+              "upi_request", "qr_refund", "malicious_link", "fake_shopping", "loan", "investment", "otp", "govt_scheme", "sextortion", "other")
 RISKS = ("none", "low", "medium", "high")
 ACTIONS = ("explain", "warn", "involve_family")
 VERDICTS = ("false", "misleading", "true", "unverifiable")

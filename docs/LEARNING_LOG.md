@@ -969,3 +969,41 @@ When someone forwards "news", the bot looks it up in a **database of real fact-c
 **First finding (5-item smoke test):** a genuine bank debit SMS was routed as a "bill". Real data will show how common that is.
 
 **Waiting for:** the real data collection (Aditi), then the full run.
+
+---
+
+## 🛡️ New scam tricks + a bot that keeps learning, explained simply
+
+**1. Three tricks the bot now knows**
+| Trick | What the crook says | Why it's a lie |
+|---|---|---|
+| **QR / ₹1 refund** (`qr_refund`) | "Scan this QR / enter your UPI PIN to receive your refund", "send ₹1 first, it comes back, then send more and get extra" | A QR code or UPI PIN **always sends** money, never receives it. The ₹1 "refund" is bait for bigger payments. |
+| **Dangerous link** (`malicious_link`) | "Download this app / .apk to redeem points", "click to claim" | An app from a link can take over the phone and empty the bank account. |
+| **Fake shopping** (`fake_shopping`) | "iPhone ₹999! Limited stock, pay in advance, no COD" | Real prices are 50–100× higher; the goods never come. |
+
+- **QR codes in photos are now read on this Mac** (OpenCV). A UPI payment code becomes a line like *"UPI PAYMENT code (scanning it SENDS money) to [UPI:personal], amount ₹1, note: refund"*, and the scam helper judges it.
+- **Privacy fix found while testing:** when a photo had no text, Claude's photo reader could decode the QR itself and see the payee's UPI ID. Now every QR is **blacked out** in the copy sent to Claude, and "no text" stays empty instead of chatty sentences.
+- A shop's QR on its own is **not** called a scam (low risk); a QR plus a "refund / prize / receive" story is high.
+
+**2. The learning loop (gets better over time)**
+1. **👍 / 👎 buttons** under every scam and fact-check answer.
+2. A **👎**, or a scam that Claude rated HIGH but the rules missed, is **saved for review** (only the masked text).
+3. Once a week, **you** run `python -m scripts.review_scam_lessons`. For each case: add a **pattern** (a phrase; the running bot uses it at once, no restart), save it as a **training example**, or mark "not a scam".
+4. Approved patterns live in `data/scam_patterns/learned_patterns.json`, and are also shown to Claude as "recently reported tricks".
+5. Saved examples (`data/private/learned_examples.csv`) become training data for the small classifier in **Phase 10**, retrained every month.
+
+**A human approves everything.** The bot never learns automatically from a message, because a crook could otherwise "teach" it that scams are safe.
+
+**Analogy:** a security guard's notebook. Every time a new con slips past, the supervisor writes the trick in the notebook, and every guard reads it the next morning.
+
+---
+
+## 📷 Training the scanner-scam detector without a real scanner
+
+Aditi can't photograph a real scam QR, so `scripts/make_qr_scam_fixtures.py` **generates** them: a real UPI QR (payload we control) under a caption from documented frauds ("scan to receive refund", "₹1 first", "you won a prize"), plus genuine shop QRs as negatives. `--check` runs every image through the exact photo pipeline (OCR → read QR → mask → route → scam check).
+
+**These images are SYNTHETIC robustness fixtures, not real data, so they never enter the golden set or the headline metrics (planner rule 5.1).** They exist to harden and regression-test the scanner path.
+
+**Result (15 images):** 10/10 scam QRs flagged 🔴 high, 5/5 genuine shop QRs left calm, 0 payee UPI-ID leaks.
+
+**Tuning this surfaced:** routing *any* payment QR to the scam helper wrongly warned on real shop QRs (the merchant-vs-personal guess is unreliable — real shops use personal-looking handles). Fixed: a QR photo is treated as a scam only when a **scam story** is present ("receive/refund/prize", "₹1 first", an app link), not from the handle alone. The scam is the story around the QR, never the QR by itself.

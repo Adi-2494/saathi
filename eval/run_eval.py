@@ -45,13 +45,18 @@ def to_message(it: dict) -> Message:
                        # texts in the set are messages RECEIVED from others
                        is_forwarded=True)
     path = str(GOLDEN / it["file"])
+    qr_flags = {}
     if it["input_type"] == "image":
-        from src.understand import ocr
+        from src.understand import ocr, qr
         raw, lang = ocr.image_to_text(path), None
+        qr_text, qr_flags = qr.describe(path)          # same as the bot's photo handler
+        if qr_text:
+            raw = f"{raw}\n{qr_text}".strip()
     else:
         from src.understand import speech
         raw, lang = speech.transcribe(path)
     clean, flags = redact.redact(raw)
+    flags.update(qr_flags)
     return Message(text=clean, input_type=it["input_type"],
                    language=language.detect(raw) if raw else (lang or "en"),
                    file_path=path, raw_text=raw, redaction_flags=flags)

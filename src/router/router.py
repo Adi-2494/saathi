@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from ..core import config, llm
+from ..helpers import scam as scam_rules
 from ..understand.message import Message
 
 ALLOWED_TYPES = ("scam", "fake_news", "bill_or_letter", "medicine", "prescription",
@@ -153,6 +154,9 @@ def looks_like_prescription(text: str) -> bool:
             or len(_MED_LINE.findall(text)) >= 2)
 
 
+_NEVER_GENUINE = {"receive_trick", "test_payment", "apk_link", "learned_strong"}
+
+
 def route_by_rules(msg: Message) -> Optional[RouteResult]:
     """Return a RouteResult for OBVIOUS cases, else None (let the LLM decide)."""
     text = msg.text or ""
@@ -164,6 +168,23 @@ def route_by_rules(msg: Message) -> Optional[RouteResult]:
     if (msg.input_type == "image" and _MONEY_NUMBER.search(text)
             and (_BILL_WORDS.search(text) or _RECEIPT_WORDS.search(text))):
         return RouteResult("bill_or_letter", 0.80, "rule", "photo: billing words + amount")
+
+    # --- UPI payment QR in a photo ---
+    # A QR that SENDS money is a scam only with a "receive / refund / prize" story
+    # or a stranger's PERSONAL UPI ID. A plain merchant "Scan to Pay" QR is normal,
+    # so a real shop QR is not wrongly flagged.
+    # A QR that SENDS money is a scam when it comes with a "receive / refund / prize"
+    # story or other scam signs; a bare payment QR (a shop's, or a friend's to pay)
+    # is handled calmly, so real shop QRs are not wrongly alarmed.
+    if msg.input_type == "image" and flags.get("qr_upi"):
+        # Ignore qr_payment (always present) and personal_upi (the merchant/personal
+        # guess is unreliable: real shops often use personal-looking handles).
+        qr_signals = ({c for c, _ in scam_rules.detect_signals(text, flags)}
+                      - {"qr_payment", "personal_upi"})
+        if qr_signals:
+            return RouteResult("scam", 0.82, "rule", "UPI QR with scam signs: "
+                               + ", ".join(sorted(qr_signals)))
+        return RouteResult("normal", 0.70, "rule", "a UPI payment QR, no scam signs")
 
     # --- Prescription PHOTO (before medicine: prescriptions list medicines too) ---
     if msg.input_type == "image" and looks_like_prescription(text):
@@ -184,6 +205,11 @@ def route_by_rules(msg: Message) -> Optional[RouteResult]:
         return RouteResult("bill_or_letter", 0.70, "rule", "billing words + amount")
 
     # --- Scam ---
+    # Tricks that are never genuine: "scan / enter PIN to RECEIVE", "send ₹1 first",
+    # "install the app from this link", or a pattern a reviewer approved as strong.
+    strong = {c for c, _ in scam_rules.detect_signals(text, flags)} & _NEVER_GENUINE
+    if strong:
+        return RouteResult("scam", 0.85, "rule", "scam trick: " + ", ".join(sorted(strong)))
     groups_hit = {name for name, rx in _SCAM_GROUPS.items() if rx.search(text)}
     if flags.get("link"):
         groups_hit.add("action_link")

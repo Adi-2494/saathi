@@ -36,3 +36,6 @@ data/factchecks/chroma/
 
 # --- Evaluation outputs that contain item texts ---
 eval/results/predictions.jsonl
+
+# --- Synthetic QR-scam fixtures (regenerate with scripts/make_qr_scam_fixtures.py) ---
+data/fixtures/qr_scams/*.jpg

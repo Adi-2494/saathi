@@ -22,6 +22,8 @@ Copy the matching file from `data/templates/` into the folder below, then add **
 
 `data/raw/` and `data/private/` are kept out of git. Only the anonymised golden set is committed.
 
+**Already have the older sheets from Phase 0** (with columns like `verdict`, `golden_role`, `intended_type`)? Keep using them; both layouts work. **Delete the sample row in each sheet** (the first row under the `#` comment lines) before adding real items. The build script skips `#` lines and any row linking to `example.*`.
+
 ---
 
 ## 2. The labels
@@ -53,7 +55,7 @@ Copy the matching file from `data/templates/` into the folder below, then add **
 | `involve_family` | Warn **and** tell the family | high-risk scams, or anything where an elderly person could lose money right now (outside messages, the bot also involves family for missed doses and bills about to be overdue; those aren't labelled here) |
 
 ### `scam_type` (scams only)
-`kyc`, `electricity`, `digital_arrest`, `lottery`, `job`, `courier`, `upi_request`, `loan`, `investment`, `otp`, `govt_scheme`, `sextortion`, `other`. Try to get **at least 3 of each**.
+`kyc`, `electricity`, `digital_arrest`, `lottery`, `job`, `courier`, `upi_request`, `qr_refund` (scan a QR / enter UPI PIN to "receive" money, or "send ₹1 first, it will be refunded"), `malicious_link` (install an app / APK from a link, or "click to claim"), `fake_shopping` (branded goods at unbelievable prices, pay in advance), `loan`, `investment`, `otp`, `govt_scheme`, `sextortion`, `other`. Try to get **at least 3 of each**.
 
 ### `language`
 `hi` (Devanagari), `en`, `hinglish` (Hindi words in Latin letters, or mixed). Leave it empty to auto-detect.

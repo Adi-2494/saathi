@@ -33,8 +33,31 @@ def _num(v):
         return None
 
 
+def _get(row: dict, *names: str) -> str:
+    """First non-empty value among column-name aliases (the Phase 0 sheets and the
+    data/templates sheets name some columns differently; both work)."""
+    for n in names:
+        v = (row.get(n) or "").strip()
+        if v:
+            return v
+    return ""
+
+
+def _file(row: dict, folder: str) -> str:
+    """'bill_01.jpg' or 'images/bill_01.jpg' -> 'images/bill_01.jpg' (relative to data/golden/)."""
+    f = _get(row, "file", "image_file", "audio_file")
+    if f and "/" not in f:
+        f = f"{folder}/{f}"
+    return f
+
+
+def is_placeholder(row: dict) -> bool:
+    """The example rows shipped in the Phase 0 sheets (links to example.*) are not real data."""
+    return any("example." in (v or "") for v in row.values() if isinstance(v, str))
+
+
 def _base(row: dict, prefix: str, i: int, true_type: str, input_type: str = "text") -> dict:
-    text = (row.get("text") or row.get("transcript") or "").strip()
+    text = _get(row, "text", "transcript")
     return {
         "id": (row.get("id") or "").strip() or f"{prefix}_{i:04d}",
         "input_type": input_type,
@@ -60,18 +83,22 @@ def from_scam(row, i):
     it["scam_type"] = (row.get("scam_type") or "other").strip().lower()
     it["risk"] = it["risk"] or "high"
     it["correct_action"] = it["correct_action"] or "warn"
-    if (row.get("file") or "").strip():
-        it["input_type"], it["file"] = "image", row["file"].strip()
+    if _get(row, "file", "image_file"):
+        it["input_type"], it["file"] = "image", _file(row, "images")
     return it
 
 
 def from_fake_news(row, i):
     it = _base(row, "fake", i, "fake_news")
-    verdict = (row.get("factcheck_verdict") or "").strip().lower()
-    if (row.get("in_database") or "").strip().lower() in ("no", "n", "false", "0"):
+    verdict = _get(row, "factcheck_verdict", "verdict").lower()
+    verdict = "unverifiable" if verdict == "unverified" else verdict
+    role = _get(row, "golden_role").lower()
+    if _get(row, "in_database").lower() in ("no", "n", "false", "0") or role == "unverifiable":
         verdict = "unverifiable"
+    # Phase 0 sheet: the fact-check article IS the source link
+    url = _get(row, "factcheck_url") or (_get(row, "source_url") if role == "matchable" else "")
     it["expected_facts"] = {"factcheck_verdict": verdict,
-                            "factcheck_url": (row.get("factcheck_url") or "").strip()}
+                            "factcheck_url": "" if verdict == "unverifiable" else url}
     it["risk"] = it["risk"] or ("none" if verdict == "true" else "low")
     it["correct_action"] = it["correct_action"] or ("explain" if verdict == "true" else "warn")
     return it
@@ -86,7 +113,7 @@ def from_normal(row, i):
 
 def from_bill(row, i):
     it = _base(row, "bill", i, "bill_or_letter", "image")
-    it["file"] = (row.get("image_file") or "").strip()
+    it["file"] = _file(row, "images")
     it["risk"], it["correct_action"] = it["risk"] or "none", it["correct_action"] or "explain"
     it["source_name"] = it["source_name"] or "own household bill"
     it["expected_facts"] = {"bill_type": (row.get("bill_type") or "").strip(),
@@ -98,7 +125,7 @@ def from_bill(row, i):
 
 def from_medicine(row, i):
     it = _base(row, "med", i, "medicine", "image")
-    it["file"] = (row.get("image_file") or "").strip()
+    it["file"] = _file(row, "images")
     it["risk"], it["correct_action"] = it["risk"] or "none", it["correct_action"] or "explain"
     it["source_name"] = it["source_name"] or "own photo of a medicine strip"
     it["expected_facts"] = {"medicine": (row.get("brand_name") or "").strip(),
@@ -108,9 +135,10 @@ def from_medicine(row, i):
 
 
 def from_voice(row, i):
-    it = _base(row, "voice", i, (row.get("true_type") or "").strip().lower(), "voice")
-    it["file"] = (row.get("audio_file") or "").strip()
-    it["scam_type"] = (row.get("scam_type") or "").strip().lower() or None
+    it = _base(row, "voice", i, _get(row, "true_type", "intended_type").lower(), "voice")
+    it["file"] = _file(row, "audio")
+    it["scam_type"] = (row.get("scam_type") or "").strip().lower() or (
+        "other" if it["true_type"] == "scam" else None)
     it["source_name"] = it["source_name"] or "voice note from family (consent recorded)"
     it["expected_facts"] = {"transcript": it["text"]}
     if not it["risk"]:
@@ -132,7 +160,13 @@ SOURCES = [
 
 def read_csv(path: Path) -> List[Dict[str, str]]:
     with path.open(encoding="utf-8-sig", newline="") as f:
-        return [r for r in csv.DictReader(f) if any((v or "").strip() for v in r.values())]
+        rows = []
+        for r in csv.DictReader(f):
+            first = (next(iter(r.values()), "") or "").strip()
+            if first.startswith("#") or not any((v or "").strip() for v in r.values() if isinstance(v, str)):
+                continue                                  # comment / empty line
+            rows.append(r)
+        return rows
 
 
 def build(sources=SOURCES) -> tuple[list, list]:
@@ -141,6 +175,12 @@ def build(sources=SOURCES) -> tuple[list, list]:
         if not path.exists():
             continue
         for i, row in enumerate(read_csv(path), 1):
+            if is_placeholder(row):
+                problems.append(f"{path.name} row {i + 1}: placeholder example row (example.* link) — "
+                                "skipped; delete it or replace it with a real item")
+                continue
+            if _get(row, "golden_role").lower() == "db":
+                continue          # meant for the fact-check database, not the test set
             it = convert(row, i)
             errs = item_errors(it)
             if it["id"] in ids:

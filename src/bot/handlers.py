@@ -8,6 +8,7 @@ Phase 6: medicine helper, /addmed /meds /delmed, dose reminders with "Taken",
          prescriptions -> medicines + times (confirmed by the user before saving).
 Phase 7: /family /join /unlink /alerts, approval buttons, family alerts.
 Phase 8: fact-check helper for news forwards (real fact-checks only, with links).
+Learning loop: QR codes in photos, 👍/👎 feedback, missed scams saved for review.
 """
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ from ..family import alert_policy, linking, notifier
 from ..helpers import bill, chat, factcheck, medicine, prescription, scam
 from ..router import router
 from ..scheduler import medicine_reminders, reminders
-from ..understand import language, ocr, speech
+from ..understand import language, ocr, qr, speech
 from ..understand.message import Message
 from . import messages_hi_en as M
 
@@ -180,6 +181,14 @@ async def _dispatch(update: Update, context: ContextTypes.DEFAULT_TYPE, msg: Mes
                 body += f"\n\n{M.FAMILY_INFORMED}"
         except Exception:
             log.exception("family scam alert failed")
+        lesson = {"kind": "scam", "text": target.text, "bot_risk": verdict.risk,
+                  "rule_risk": verdict.rule_risk, "llm_risk": verdict.llm_risk,
+                  "scam_type": verdict.scam_type,
+                  "details": {"signals": verdict.signals, "reasons": verdict.reasons}}
+        # Learning loop: Claude saw a clear scam that the rules missed -> a new trick?
+        if verdict.llm_risk == "high" and verdict.rule_risk in ("none", "low"):
+            _save_lesson(update.effective_user.id, lesson, "rules_missed")
+        keyboard = _feedback_keyboard(context, lesson)
     elif result.type == "fake_news":
         fc = await asyncio.to_thread(
             factcheck.check, target.text, target.redaction_flags, target.language)
@@ -195,6 +204,10 @@ async def _dispatch(update: Update, context: ContextTypes.DEFAULT_TYPE, msg: Mes
                 body += f"\n\n{M.FAMILY_INFORMED}"
         except Exception:
             log.exception("family fake-news alert failed")
+        keyboard = _feedback_keyboard(context, {
+            "kind": "fake_news", "text": target.text,
+            "bot_risk": fc.match.verdict if fc.status == "match" else "unverifiable",
+            "details": {"url": fc.match.url if fc.match else None, "reason": fc.reason}})
     elif result.type == "bill_or_letter":
         body, keyboard, b = await _handle_bill(update, target)
         summary = (f"Read a {b.doc_type}: amount {b.amount}, due date {b.due_date}"
@@ -221,6 +234,57 @@ async def _dispatch(update: Update, context: ContextTypes.DEFAULT_TYPE, msg: Mes
         body = M.routed_line(result.type, result.reason)
         summary = f"Looked at a message: it seems {result.type} ({result.reason})"
     return body, keyboard, summary
+
+
+# --------------------------------------------------------------------------- #
+# Learning loop: 👍 / 👎 under scam and fact-check answers
+# --------------------------------------------------------------------------- #
+_FB_KEEP = 20          # remember the last 20 answers per user for their buttons
+
+
+def _save_lesson(user_id: int, lesson: dict, source: str) -> None:
+    """Store a REDACTED copy for human review (scripts/review_scam_lessons.py)."""
+    try:
+        store.add_lesson(user_id, lesson["kind"], source, lesson["text"],
+                         lesson.get("bot_risk", ""), lesson.get("rule_risk", ""),
+                         lesson.get("llm_risk", ""), lesson.get("scam_type", ""),
+                         json.dumps(lesson.get("details", {}), ensure_ascii=False, default=str),
+                         status="confirmed" if source == "feedback_right" else "pending")
+    except Exception:
+        log.exception("could not save a scam lesson")
+
+
+def _feedback_keyboard(context: ContextTypes.DEFAULT_TYPE, lesson: dict) -> InlineKeyboardMarkup:
+    """👍/👎 buttons. The answer is kept in memory only until a button is tapped."""
+    fb = context.user_data.setdefault("feedback", {})
+    token = os.urandom(4).hex()
+    fb[token] = lesson
+    for old in list(fb)[:-_FB_KEEP]:
+        fb.pop(old, None)
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(M.BTN_FB_UP, callback_data=f"fb:{token}:up"),
+        InlineKeyboardButton(M.BTN_FB_DOWN, callback_data=f"fb:{token}:down"),
+    ]])
+
+
+async def on_feedback_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    q = update.callback_query
+    await q.answer()
+    try:
+        _, token, vote = q.data.split(":")
+    except ValueError:
+        return
+    lesson = context.user_data.get("feedback", {}).pop(token, None)
+    try:
+        await q.edit_message_reply_markup(reply_markup=None)   # one vote per answer
+    except Exception:
+        pass
+    if lesson is None:
+        await q.message.reply_text(M.FB_EXPIRED)
+        return
+    _save_lesson(update.effective_user.id, lesson,
+                 "feedback_right" if vote == "up" else "feedback_wrong")
+    await q.message.reply_text(M.FB_THANKS_UP if vote == "up" else M.FB_THANKS_DOWN)
 
 
 # A prescription list waits this long for ✅ Save / corrections.
@@ -751,7 +815,12 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
         raw = ocr.image_to_text(dest)
         lang = language.detect(raw)
+        # A QR code ("scan to receive money") is added as a plain-text line.
+        qr_text, qr_flags = qr.describe(dest)
+        if qr_text:
+            raw = f"{raw}\n{qr_text}".strip()
         clean, flags = redact.redact(raw)
+        flags.update(qr_flags)
         msg = Message(
             text=clean, input_type="image", language=lang,
             file_path=dest, raw_text=raw, redaction_flags=flags,
@@ -810,6 +879,7 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("unlink", unlink))
     app.add_handler(CommandHandler("alerts", alerts))
     app.add_handler(CallbackQueryHandler(on_family_button, pattern=r"^fam:"))
+    app.add_handler(CallbackQueryHandler(on_feedback_button, pattern=r"^fb:"))
     # Non-command text:
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     app.add_handler(MessageHandler(filters.PHOTO, on_photo))

@@ -1,0 +1,16 @@
+image_file,true_type,scam_type,expected_min_risk,language,caption
+qr_scam_00.jpg,scam,qr_refund,high,hinglish,Sir maine galti se aapko ₹5000 bhej diya. Please yeh QR scan karke refund kar do
+qr_scam_01.jpg,scam,qr_refund,high,en,"Congratulations! You won ₹25,000 in the lucky draw. Scan this QR to RECEIVE your prize money"
+qr_scam_02.jpg,scam,qr_refund,high,hinglish,Aapka KBC lottery laga hai. Paise paane ke liye QR scan karke UPI PIN daalein
+qr_scam_03.jpg,scam,qr_refund,high,en,Your cashback of ₹2000 is ready. Scan the code and enter your UPI PIN to get the money
+qr_scam_04.jpg,scam,qr_refund,high,hinglish,"Pehle ₹1 bhejkar account verify karo, turant refund ho jayega, phir ₹5000 ka double milega"
+qr_scam_05.jpg,scam,qr_refund,high,en,Refund department: scan to receive your electricity bill refund of ₹1850
+qr_scam_06.jpg,scam,qr_refund,high,hi,आपका रिफंड तैयार है। पैसे पाने के लिए यह QR स्कैन करें और UPI पिन डालें
+qr_scam_07.jpg,scam,qr_refund,high,en,"Army officer posting transfer, please scan this QR to receive the advance payment for the sofa"
+qr_scam_08.jpg,scam,qr_refund,high,en,PhonePe reward ₹1500! Scan QR and enter PIN to claim. Offer valid today only
+qr_scam_09.jpg,scam,qr_refund,high,en,"Send ₹2 to confirm you are real, it comes back with ₹10000 bonus. Scan now"
+qr_genuine_00.jpg,normal,,none,en,Sharma General Store — Scan to Pay
+qr_genuine_01.jpg,normal,,none,en,Pay here with any UPI app
+qr_genuine_02.jpg,normal,,none,en,"Annapurna Sweets — thank you, visit again"
+qr_genuine_03.jpg,normal,,none,hi,दुकान का QR — यहाँ स्कैन करके भुगतान करें
+qr_genuine_04.jpg,normal,,none,en,Ola auto — pay your fare here

@@ -9,7 +9,7 @@ python-dotenv==1.0.1
 pytesseract==0.3.13
 Pillow==11.1.0
 faster-whisper==1.1.1
-requests==2.32.3          # needed by faster-whisper to download the model
+requests==2.33.0          # needed by faster-whisper to download the model
 
 # --- Phase 4/8: matching + fact-check search ---
 rapidfuzz==3.11.0

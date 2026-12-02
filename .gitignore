@@ -39,3 +39,17 @@ eval/results/predictions.jsonl
 
 # --- Synthetic QR-scam fixtures (regenerate with scripts/make_qr_scam_fixtures.py) ---
 data/fixtures/qr_scams/*.jpg
+
+# --- Regenerable training data (scripts/fetch_training_data.py) ---
+data/public_datasets/*.csv
+
+# --- Raw prescription photos (health data, never commit) ---
+prescription/
+
+# --- Raw collected messages (personal data) ---
+mssgs*.csv
+*- Sheet*.csv
+
+# --- Raw medicine & bill photos (personal data, never commit) ---
+medicines/
+bills/

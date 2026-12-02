@@ -17,6 +17,7 @@ Copy the matching file from `data/templates/` into the folder below, then add **
 | `data/private/normal.csv` | Genuine messages: bank alerts, OTPs, deliveries, greetings (**with permission**) | 40 |
 | `data/private/bills.csv` + photos in `data/golden/images/` | Your household's bills and letters | 15 |
 | `data/private/medicines.csv` + photos in `data/golden/images/` | Photos of medicine strips at home | 15 |
+| `data/private/prescriptions.csv` + photos in `data/golden/images/` | Doctor's prescriptions, **heavily anonymised** | optional |
 | `data/private/voice.csv` + `.ogg` files in `data/golden/audio/` | Real voice notes from family (**with consent**) | 10 |
 | `data/private/labels_second.csv` | The **second labeller's** labels (see section 5) | ≥ 40 |
 
@@ -88,6 +89,15 @@ Two kinds:
 - `amount` as a number (`1850`), `due_date` as `YYYY-MM-DD`.
 - `image_file` is the file name inside `data/golden/images/`, for example `bill_01.jpg`.
 - Include 1–2 slightly blurry or angled photos.
+
+### 3.4b `prescriptions.csv` (doctor's prescriptions)
+Prescriptions are **sensitive health data**. Only include them with the patient's consent and after anonymising.
+- **In the image, black out:** patient name/age, doctor name, clinic/hospital, phone, registration number, any ID, signature, date. **Keep only** the medicine lines and dosing.
+- Save the photo in `data/golden/images/` (e.g. `rx_0001.jpg`).
+- In the sheet, `medicines` lists **every** medicine in the prescription, separated by `;`, each as **Name Strength Timing**:
+  `Amlodipine 5mg 1-0-1; Metformin 500mg BD; Atorvastatin 10mg 0-0-1`
+  (Timing: `1-0-1` = morning-noon-night, or `OD/BD/TDS/QID/HS/SOS`.)
+- The evaluator scores the bot's prescription reader on **how many of these medicines it reads correctly**.
 
 ### 3.5 `voice.csv`
 - `audio_file` inside `data/golden/audio/`. `transcript` is **exactly** what is said.

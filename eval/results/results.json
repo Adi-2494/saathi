@@ -1,0 +1,150 @@
+{
+  "n_items": 60,
+  "n_evaluated": 60,
+  "n_failed": 0,
+  "router": {
+    "accuracy": 0.8166666666666667,
+    "per_type": {
+      "bill_or_letter": {
+        "precision": 0.75,
+        "recall": 1.0,
+        "f1": 0.8571428571428571,
+        "tp": 9,
+        "fp": 3,
+        "fn": 0,
+        "n": 60
+      },
+      "fake_news": {
+        "precision": 1.0,
+        "recall": 0.9230769230769231,
+        "f1": 0.9600000000000001,
+        "tp": 24,
+        "fp": 0,
+        "fn": 2,
+        "n": 60
+      },
+      "medicine": {
+        "precision": 1.0,
+        "recall": 0.8,
+        "f1": 0.888888888888889,
+        "tp": 8,
+        "fp": 0,
+        "fn": 2,
+        "n": 60
+      },
+      "normal": {
+        "precision": 0.8,
+        "recall": 0.5333333333333333,
+        "f1": 0.64,
+        "tp": 8,
+        "fp": 2,
+        "fn": 7,
+        "n": 60
+      }
+    },
+    "confusion": {
+      "fake_news": {
+        "fake_news": 24,
+        "bill_or_letter": 1,
+        "scam": 1
+      },
+      "normal": {
+        "scam": 5,
+        "normal": 8,
+        "bill_or_letter": 2
+      },
+      "bill_or_letter": {
+        "bill_or_letter": 9
+      },
+      "medicine": {
+        "medicine": 8,
+        "normal": 2
+      }
+    }
+  },
+  "scam": {
+    "precision": 0.0,
+    "recall": 0.0,
+    "f1": 0.0,
+    "tp": 0,
+    "fp": 6,
+    "fn": 0,
+    "n": 60,
+    "false_alarm_rate": 0.3333333333333333,
+    "n_normal": 15
+  },
+  "factcheck": {
+    "n_matchable": 26,
+    "n_unverifiable": 0,
+    "verdict_accuracy": 0.9230769230769231,
+    "couldnt_verify_accuracy": null,
+    "wrong_verdicts": 0
+  },
+  "bill": {
+    "n": 9,
+    "amount_exact": 0.5555555555555556,
+    "due_date_exact": 0.6666666666666666
+  },
+  "medicine": {
+    "n": 10,
+    "name_match": 0.3,
+    "strength_match": 0.3
+  },
+  "prescription": {
+    "n": 0,
+    "total_medicines": 0,
+    "medicine_recall": null,
+    "fully_read": null
+  },
+  "voice": {
+    "n": 0,
+    "wer": null,
+    "routing_accuracy": null
+  },
+  "alert_policy": {
+    "action_agreement": 0.9,
+    "action_confusion": {
+      "warn": {
+        "warn": 25,
+        "explain": 1
+      },
+      "explain": {
+        "involve_family": 3,
+        "explain": 29,
+        "warn": 2
+      }
+    },
+    "family_alerts_per_100": 5.0
+  },
+  "cost_speed": {
+    "avg_seconds": 21.232500000000005,
+    "avg_claude_calls": 1.85
+  },
+  "examples_of_errors": [
+    {
+      "id": "fake_0014",
+      "kind": "routed as bill_or_letter, really fake_news",
+      "text": "PM Narendra Modi is offering free recharge of Rs 239 to all Indian voters to ensure more votes for the BJP in the 2024 Lok Sabha Elections."
+    },
+    {
+      "id": "fake_0021",
+      "kind": "routed as scam, really fake_news",
+      "text": "Your name will be struck off the voter list unless you link Aadhaar."
+    },
+    {
+      "id": "bill_0002",
+      "kind": "bill: read 668.0 / None, really 688.0 / 2025-03-21",
+      "text": "MIN/ENERGY CHRGS                           349.50\nFIXED CHARGES                               40.00\nCUSTOMER [NUMBER]\nELECTRICITY DUTY                          "
+    },
+    {
+      "id": "med_0004",
+      "kind": "routed as normal, really medicine",
+      "text": "I can see a blue pharmaceutical box in the image, but the text on the visible side is not clearly legible due to the angle, focus, and image resolution. The bar"
+    },
+    {
+      "id": "normal_0003",
+      "kind": "routed as scam, really normal",
+      "text": "Dear\n\nYour order of LANEIGE Lip Gl.. from Nykaa has been marked as delivered by Shadowfax.\n\n:package: Tracking ID: SF4303817166NER\n:bust_in_silhouette: Delivere"
+    }
+  ]
+}

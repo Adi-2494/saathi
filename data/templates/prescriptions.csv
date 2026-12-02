@@ -1,0 +1,4 @@
+image_file,medicines,language,source_name,consent_note,collected_on
+# medicines = one prescription per row, medicines separated by ; each as: Name Strength Timing
+# Timing: 1-0-1 (morn-noon-night) or OD/BD/TDS/QID/HS/SOS. Example below (delete it):
+# rx_0001.jpg,"Amlodipine 5mg 1-0-1; Metformin 500mg 1-0-1; Atorvastatin 10mg 0-0-1",en,own prescription (anonymised),"relative A 2026-11-18 consented",2026-11-18

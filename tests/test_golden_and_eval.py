@@ -188,3 +188,51 @@ def test_build_reads_phase0_sheets_and_skips_comments_and_placeholders(tmp_path,
                      "Turmeric at 3 AM": {"factcheck_verdict": "unverifiable", "factcheck_url": ""}}
     v = next(i for i in items if i["input_type"] == "voice")
     assert v["file"] == "audio/v1.ogg" and v["scam_type"] == "other" and v["true_type"] == "scam"
+
+
+# --- prescriptions (Phase 6 feature in the golden set) ---
+def test_parse_prescription_medicines():
+    meds = B.parse_prescription_meds("Amlodipine 5mg 1-0-1; Metformin 500mg BD ; Atorvastatin 10 mg 0-0-1")
+    assert [m["name"] for m in meds] == ["Amlodipine", "Metformin", "Atorvastatin"]
+    assert meds[0]["strength"] == "5mg" and meds[0]["timing"] == "1-0-1"
+    assert meds[1]["timing"] == "BD"
+    assert B.parse_prescription_meds("") == []
+
+
+def test_build_prescription_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(G, "GOLDEN_DIR", tmp_path)
+    (tmp_path / "images").mkdir()
+    (tmp_path / "images" / "rx_0001.jpg").write_bytes(b"x")
+    p = tmp_path / "rx.csv"
+    _write(p, ["image_file", "medicines", "language", "consent_note", "collected_on"],
+           [["rx_0001.jpg", "Amlodipine 5mg 1-0-1; Telma 40mg OD", "en", "A consented", "2026-11-18"]])
+    items, problems = B.build([(p, B.from_prescription)])
+    assert not problems and len(items) == 1
+    f = items[0]["expected_facts"]
+    assert f["is_prescription"] and [m["name"] for m in f["medicines"]] == ["Amlodipine", "Telma"]
+    assert items[0]["true_type"] == "medicine" and items[0]["input_type"] == "image"
+    assert G.item_errors(items[0]) == []
+
+
+def test_prescription_schema_requires_medicines():
+    base = {"id": "rx1", "input_type": "image", "file": None, "true_type": "medicine",
+            "language": "en", "risk": "none", "correct_action": "explain",
+            "source_name": "rx", "collected_on": "2026-11-18",
+            "expected_facts": {"is_prescription": True, "medicines": []}}
+    assert any("medicines" in e for e in G.item_errors(base))
+
+
+def test_prescription_recall_scoring():
+    items = [{"id": "rx1", "true_type": "medicine", "input_type": "image", "text": "", "file": "x.jpg",
+              "risk": "none", "correct_action": "explain",
+              "expected_facts": {"is_prescription": True,
+                                 "medicines": [{"name": "Amlodipine"}, {"name": "Metformin"},
+                                               {"name": "Atorvastatin"}]}}]
+    preds = [{"id": "rx1", "routed": "medicine", "risk": "none", "action": "explain",
+              "family_alert": False, "seconds": 2.0, "claude_calls": 1, "transcript": "",
+              "rx_medicines": ["Amlodipine 5mg", "Metformin"]}]   # 2 of 3 found
+    r = run_eval.compute(items, preds)
+    assert r["prescription"]["n"] == 1 and r["prescription"]["total_medicines"] == 3
+    assert r["prescription"]["medicine_recall"] == pytest.approx(2 / 3)
+    assert r["prescription"]["fully_read"] == 0.0
+    assert r["medicine"]["n"] == 0            # a prescription is not counted as a strip

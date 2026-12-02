@@ -75,6 +75,12 @@ def item_errors(it: dict) -> List[str]:
     if it.get("true_type") == "bill_or_letter" and facts.get("due_date") \
             and not _DATE.match(str(facts["due_date"])):
         e.append("due_date must be YYYY-MM-DD")
+    if facts.get("is_prescription"):
+        meds = facts.get("medicines")
+        if not isinstance(meds, list) or not meds:
+            e.append("prescription needs a non-empty medicines list")
+        elif any(not (m.get("name") if isinstance(m, dict) else None) for m in meds):
+            e.append("every prescription medicine needs a name")
     for k in ("collected_on", "original_date"):
         if it.get(k) and not _DATE.match(str(it[k])):
             e.append(f"{k} must be YYYY-MM-DD")

@@ -72,6 +72,7 @@ def run_item(it: dict) -> dict:
     from src.router import router
 
     t0, calls0 = time.time(), llm.usage_count()
+    is_rx = bool((it.get("expected_facts") or {}).get("is_prescription"))
     msg = to_message(it)
     r = router.route(msg)
     rtype = r.type
@@ -99,10 +100,17 @@ def run_item(it: dict) -> dict:
         b = bill.analyze(msg.text, msg.language)
         pred.update(amount=b.amount, due_date=b.due_date.isoformat() if b.due_date else None,
                     doc_type=b.doc_type)
-    elif rtype in ("medicine", "prescription"):
+    elif rtype in ("medicine", "prescription") and not is_rx:
         lab = medicine.read_label(msg.text)
         pred.update(med_brand=lab.brand_name, med_generic=lab.generic_name,
                     med_strength=lab.strength)
+    if is_rx:
+        # A prescription is always scored by the multi-medicine reader on the
+        # masked photo (mirrors the bot), whatever the router chose.
+        from src.helpers import prescription
+        from src.understand import ocr
+        rx = prescription.read_image(ocr.masked_copy(str(GOLDEN / it["file"])))
+        pred["rx_medicines"] = [rm.name for rm in rx.medicines]
     pred["seconds"] = round(time.time() - t0, 2)
     pred["claude_calls"] = llm.usage_count() - calls0
     return pred
@@ -152,7 +160,8 @@ def compute(items: list, preds: list) -> dict:
                    "due_date_exact": m.mean([(it.get("expected_facts") or {}).get("due_date") == p.get("due_date")
                                              for it, p in bills]) if bills else None}
 
-    meds = [(it, p) for it, p in pairs if it["true_type"] == "medicine"]
+    is_rx = lambda it: (it.get("expected_facts") or {}).get("is_prescription")
+    meds = [(it, p) for it, p in pairs if it["true_type"] == "medicine" and not is_rx(it)]
     def name_ok(it, p):
         f = it.get("expected_facts") or {}
         names = [p.get("med_brand"), p.get("med_generic")]
@@ -163,6 +172,24 @@ def compute(items: list, preds: list) -> dict:
                                                  and m.norm_strength(it["expected_facts"]["strength"])
                                                  == m.norm_strength(p.get("med_strength", ""))
                                                  for it, p in meds]) if meds else None}
+
+    # Prescriptions: of all medicines the doctor wrote, how many the bot read (recall),
+    # and how many prescriptions were read completely (every medicine found).
+    rx = [(it, p) for it, p in pairs if is_rx(it)]
+    def rx_recall(it, p):
+        expected = [md["name"] for md in (it["expected_facts"].get("medicines") or []) if md.get("name")]
+        got = p.get("rx_medicines") or []
+        if not expected:
+            return None
+        return sum(m.name_matches(name, got) for name in expected) / len(expected)
+    recalls = [rx_recall(it, p) for it, p in rx]
+    recalls = [x for x in recalls if x is not None]
+    res["prescription"] = {
+        "n": len(rx),
+        "total_medicines": sum(len(it["expected_facts"].get("medicines") or []) for it, _ in rx),
+        "medicine_recall": m.mean(recalls) if recalls else None,
+        "fully_read": m.mean([x == 1.0 for x in recalls]) if recalls else None,
+    }
 
     voice = [(it, p) for it, p in pairs if it["input_type"] == "voice"]
     res["voice"] = {"n": len(voice),
@@ -218,6 +245,7 @@ def _f(x) -> str:
 def report(res: dict, used_cache: bool) -> str:
     r, s, fc, b, md, v, a, c = (res[k] for k in ("router", "scam", "factcheck", "bill", "medicine",
                                                   "voice", "alert_policy", "cost_speed"))
+    rx = res.get("prescription", {"n": 0, "medicine_recall": None, "fully_read": None, "total_medicines": 0})
     L = [f"# Saathi-Rakshak — evaluation results\n",
          f"{res['n_evaluated']} of {res['n_items']} golden test items evaluated"
          + (f" ({res['n_failed']} failed to run)" if res["n_failed"] else "")
@@ -235,6 +263,8 @@ def report(res: dict, used_cache: bool) -> str:
          f"| Bills | Due date exact | {_f(b['due_date_exact'])} | Due date read exactly right |",
          f"| Medicine | Name match | {_f(md['name_match'])} | Medicine name read right ({md['n']} photos) |",
          f"| Medicine | Strength match | {_f(md['strength_match'])} | Strength (e.g. 5 mg) read right |",
+         f"| Prescription | Medicine recall | {_f(rx['medicine_recall'])} | Of all medicines the doctor wrote, how many the bot read ({rx['n']} prescriptions, {rx['total_medicines']} medicines) |",
+         f"| Prescription | Fully read | {_f(rx['fully_read'])} | Prescriptions where **every** medicine was read |",
          f"| Voice | Word error rate | {_f(v['wer'])} | Share of words heard wrong (lower is better; {v['n']} notes) |",
          f"| Voice | Routing accuracy | {_f(v['routing_accuracy'])} | Voice notes sent to the right helper |",
          f"| Alert policy | Action agreement | {_f(a['action_agreement'])} | Bot's explain / warn / involve-family matches the label |",

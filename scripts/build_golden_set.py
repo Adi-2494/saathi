@@ -13,6 +13,7 @@ Then: python -m scripts.dedupe_and_split
 from __future__ import annotations
 
 import csv
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -134,6 +135,42 @@ def from_medicine(row, i):
     return it
 
 
+_STRENGTH = re.compile(r"\b\d+\.?\d*\s?(?:mg|mcg|ml|g|iu)\b", re.IGNORECASE)
+_TIMING = re.compile(r"\b(?:\d-\d-\d(?:-\d)?|OD|BD|BID|TDS|TID|QID|HS|SOS|PRN)\b", re.IGNORECASE)
+
+
+def parse_prescription_meds(cell: str) -> list:
+    """'Amlodipine 5mg 1-0-1; Metformin 500mg BD' -> [{name, strength, timing}, ...]."""
+    meds = []
+    for chunk in (cell or "").split(";"):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        strength = (_STRENGTH.search(chunk) or [""])[0] if _STRENGTH.search(chunk) else ""
+        timing = (_TIMING.search(chunk) or [""])[0] if _TIMING.search(chunk) else ""
+        name = chunk
+        for part in (strength, timing):
+            if part:
+                name = name.replace(part, " ")
+        name = " ".join(name.split()).strip(" .-")
+        if name:
+            meds.append({"name": name, "strength": strength.replace(" ", "").lower(),
+                         "timing": timing.upper()})
+    return meds
+
+
+def from_prescription(row, i):
+    # A prescription is scored under the "medicine" type but via the multi-medicine
+    # prescription reader (expected_facts.is_prescription flags that to the evaluator).
+    it = _base(row, "rx", i, "medicine", "image")
+    it["file"] = _file(row, "images")
+    it["risk"], it["correct_action"] = it["risk"] or "none", it["correct_action"] or "explain"
+    it["source_name"] = it["source_name"] or "own doctor's prescription (anonymised, consented)"
+    it["expected_facts"] = {"is_prescription": True,
+                            "medicines": parse_prescription_meds(_get(row, "medicines"))}
+    return it
+
+
 def from_voice(row, i):
     it = _base(row, "voice", i, _get(row, "true_type", "intended_type").lower(), "voice")
     it["file"] = _file(row, "audio")
@@ -154,6 +191,7 @@ SOURCES = [
     (PRIVATE / "normal.csv", from_normal),
     (PRIVATE / "bills.csv", from_bill),
     (PRIVATE / "medicines.csv", from_medicine),
+    (PRIVATE / "prescriptions.csv", from_prescription),
     (PRIVATE / "voice.csv", from_voice),
 ]
 

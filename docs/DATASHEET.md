@@ -10,13 +10,16 @@ A real-data benchmark for an assistant that helps elderly Indian users handle sc
 
 | Category | Target | Collected so far | Sources |
 |---|---|---|---|
-| Scams | 40 | 0 | RBI, cybercrime.gov.in, CERT-In, Sanchar Saathi, bank pages, news |
-| Fake news (matchable + unverifiable) | 40 | 0 | PIB, Alt News, BOOM, Factly, Vishvas News, Newschecker, etc. |
-| Normal / genuine | 40 | 0 | own + family messages (consented), sample formats |
-| Bills / letters (photos) | 15 | 0 | own household bills |
-| Medicine strips (photos) | 15 | 0 | own medicine strips |
-| Voice notes | 10 | 0 | family/friends (consented) |
-| **Total** | **~150** | **0** | |
+| Scams | 40 | 1 | RBI, cybercrime.gov.in, CERT-In, Sanchar Saathi, bank pages, news (mostly still to collect) |
+| Fake news (matchable + unverifiable) | 40 | 28 matchable | Reworded from our own fact-check DB (PIB, Alt News, BOOM, Factly, Vishvas News…); unverifiable set still to add |
+| Normal / genuine | 40 | 18 | Own/family received messages (consented): bank/UPI alerts, deliveries, offers, bank awareness, govt promos |
+| Bills / letters (photos) | 15 | 9 | Own receipts + electricity bills + a shop invoice (Indian) |
+| Medicine strips (photos) | 15 | 10 | Own medicine strips/boxes (Crocin, Cheston, Brutacross, Enterogermina, Boric Acid, Otrivin, etc.) |
+| Prescriptions (photos) | — | 4 (1 patient) | One patient's anonymised file; single-patient sample (noted as a limitation) |
+| Voice notes | 10 | 0 | family/friends (consented) — still to collect |
+| **Total** | **~150** | **~70** | growing |
+
+**Known gaps (as of 2026-12-02):** scams (only 1 real so far — the largest gap), the 10–15 "unverifiable" fake-news items, and all 10 voice notes. Several medicine photos are strip *backs* or blurry, so only the front-label ones score on brand/strength. Many bills are shop receipts (amount, no due date) rather than utility bills. These are honest limitations of a 2-day prototype collection.
 
 ## 3. Languages
 | Language | Count |

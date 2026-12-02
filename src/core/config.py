@@ -90,3 +90,12 @@ EMBED_MODEL: str = os.getenv("EMBED_MODEL", "paraphrase-multilingual-MiniLM-L12-
 # Cosine similarity a fact-check must reach before Claude is even asked
 # "is this the same claim?". Below it -> "couldn't verify".
 FACTCHECK_MIN_SIMILARITY: float = float(os.getenv("FACTCHECK_MIN_SIMILARITY", "0.55"))
+
+
+# --- Optional scam classifier (Phase 10) ---
+# "on" adds the trained classifier as ONE extra signal in the scam helper.
+# Off by default: it's trained on English SMS (domain gap), so it's opt-in until
+# validated on the golden set (scripts.compare_scam_configs).
+SCAM_CLASSIFIER: bool = os.getenv("SCAM_CLASSIFIER", "off").lower() in ("1", "on", "true", "yes")
+# A message needs at least this scam probability before it counts as a signal.
+SCAM_CLASSIFIER_THRESHOLD: float = float(os.getenv("SCAM_CLASSIFIER_THRESHOLD", "0.75"))

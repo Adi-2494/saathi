@@ -1,0 +1,36 @@
+{
+  "n": 19,
+  "n_scam": 1,
+  "results": {
+    "rules only": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "tp": 0,
+      "fp": 3,
+      "fn": 1,
+      "n": 19,
+      "false_alarm_rate": 0.16666666666666666
+    },
+    "rules + Claude": {
+      "precision": 0.14285714285714285,
+      "recall": 1.0,
+      "f1": 0.25,
+      "tp": 1,
+      "fp": 6,
+      "fn": 0,
+      "n": 19,
+      "false_alarm_rate": 0.3333333333333333
+    },
+    "rules + Claude + ML": {
+      "precision": 0.14285714285714285,
+      "recall": 1.0,
+      "f1": 0.25,
+      "tp": 1,
+      "fp": 6,
+      "fn": 0,
+      "n": 19,
+      "false_alarm_rate": 0.3333333333333333
+    }
+  }
+}

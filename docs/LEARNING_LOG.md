@@ -1007,3 +1007,82 @@ Aditi can't photograph a real scam QR, so `scripts/make_qr_scam_fixtures.py` **g
 **Result (15 images):** 10/10 scam QRs flagged 🔴 high, 5/5 genuine shop QRs left calm, 0 payee UPI-ID leaks.
 
 **Tuning this surfaced:** routing *any* payment QR to the scam helper wrongly warned on real shop QRs (the merchant-vs-personal guess is unreliable — real shops use personal-looking handles). Fixed: a QR photo is treated as a scam only when a **scam story** is present ("receive/refund/prize", "₹1 first", an app link), not from the handle alone. The scam is the story around the QR, never the QR by itself.
+
+---
+
+## 📊 Phase 11 – family dashboard, explained simply
+
+A web page a family member opens to see how their elderly relative is doing, without reading a single message.
+
+**How they get in:** the relative sends **/family** to the bot and shares the 6-digit code; the member types that code on the dashboard and sees **only** that relative. (A "local/demo mode" checkbox skips the code when testing on this computer.)
+
+**What it shows**
+- **Cards:** scams checked this week (and how many alerted family), fake forwards checked, medicine taken-on-time %, bills unpaid.
+- **Recent activity:** every alert with its **reason** and whether family was told — the same "notebook" the PhD research question needs.
+- **💊 Medicines:** the list, a taken-vs-missed bar chart for 14 days, and every dose.
+- **🧾 Bills:** amount, due date, and "in 3d / overdue / paid".
+- **📊 Results & learning:** shows `eval/results/RESULTS.md` (once the golden set is run) and the count of saved scam lessons.
+
+**Privacy:** the dashboard shows *what kind* of problem and when — **never** the message text, phone numbers or account numbers.
+
+**Built as two parts:** `dashboard/data.py` (pure read-only SQLite queries, fully unit-tested — 5 tests) and `dashboard/app.py` (the Streamlit page). Verified it serves (HTTP 200) and reads the real test database.
+
+**Run:** `streamlit run dashboard/app.py`
+
+**Analogy:** a one-page "report card" on the fridge. It says *how the week went* (scams stopped, medicines on time, a bill due Friday) — never the private letters themselves.
+
+---
+
+## 📦 Phase 12 – packaging, explained simply
+
+The last building phase: making the project easy for anyone to run, test and read.
+
+- **`Dockerfile` + `docker-compose.yml`:** one command (`docker compose up`) starts the bot, the dashboard and a free local AI model (Ollama) together. Note: the Claude backend needs the developer's personal login, so Docker uses the local model instead.
+- **`.github/workflows/tests.yml`:** every time code is pushed to GitHub, all tests run automatically (with no Claude calls). A green badge shows they pass.
+- **`README.md`:** the project's front page — the problem (Ramesh's story), what it does, an architecture diagram, the real-data benchmark, where results go, the safety and privacy design, setup (local + Docker), limitations, and the **PhD research roadmap** (the four research questions).
+- **`.dockerignore`:** keeps secrets and private data out of the image.
+
+**Still your part:** record a 2-minute demo screen recording (macOS: Cmd+Shift+5) and drop it in `docs/demo.gif`, then make the repo public **only after** the privacy check prints nothing:
+`git ls-files data/ | grep -E "private|audio|raw"`
+
+All **270 tests pass**.
+
+---
+
+## 🗂️ Collecting data, honestly (fake-news prefill + Phase 10 training set)
+
+Aditi asked me to collect scam messages. Important boundary: **I must never invent scam texts with fake source URLs** — that would fabricate the research benchmark. Real Indian scam SMS mostly live in copyrighted news or social-media screenshots, which can't be bulk-copied, so the 40 golden scams stay a manual (but quick) human task from official warning pages.
+
+Two things I *could* collect cleanly, and did:
+
+1. **`scripts/prefill_fake_news_from_db.py`** — fills `data/raw/fake_news.csv` with ~28 **matchable** fake-news items drawn from our own licensed fact-check database (real claim, verdict, publisher, URL), spread across topics and both languages. Aditi only rewords each into natural "forward" wording. (The 10–15 "unverifiable" items — claims *not* in the database — are still collected by hand.)
+2. **`scripts/fetch_training_data.py`** — downloads the real, research-licensed **UCI SMS Spam Collection** (5,159 messages) plus any human-approved examples from the learning loop → `data/public_datasets/train_messages.csv`, the training set for the optional Phase 10 classifier. Noted honestly: UCI is English/older (domain gap), and the **golden TEST set is never mixed in** — the headline result is always on our real Indian golden set.
+
+Both data files are git-ignored (regenerable); only the scripts are committed.
+
+---
+
+## 🤖 Phase 10 – small scam classifier on real public data, explained simply
+
+**What we built:** a lightweight "is this a scam?" model that acts as **one extra signal** alongside the rules and Claude.
+- **`scripts/train_scam_classifier.py`** — TF-IDF (word + character n-grams; char n-grams cope with Hinglish spelling) → Logistic Regression, trained on the **real UCI SMS Spam Collection** (5,159 messages) plus any human-approved examples from the learning loop. Saved to `models/scam_classifier.joblib`.
+- **`ml/scam_classifier.py`** — loads the model and returns a scam probability; if the file is missing, the bot behaves exactly as before.
+- Wired into `src/helpers/scam.py` as an opt-in signal (`SCAM_CLASSIFIER=on`): only when it's quite sure (≥ 0.75) does it add one "ml_scam" signal — it nudges, never overrides.
+- **`scripts/compare_scam_configs.py`** — the planner's 3-way comparison on OUR golden set.
+
+**Held-out metric on the public data:** scam F1 ≈ 0.96 (English SMS).
+
+**Honest result on our real golden set (19 items: 1 scam, 18 normal — small, indicative):**
+
+| Config | Precision | Recall | F1 | False-alarm (normal) |
+|---|---|---|---|---|
+| rules only | 0% | 0% | 0% | 16.7% |
+| rules + Claude | 14% | 100% | 25% | 33.3% |
+| rules + Claude + ML | 14% | 100% | 25% | 33.3% |
+
+**What this tells us (the honest story the planner wanted):**
+1. **The classifier added nothing on Indian/Hinglish messages** — exactly the predicted *domain gap*: a model trained on old English SMS doesn't fire on Indian scam styles. Useful as a documented negative result, not a win.
+2. **Claude catches the scam the rules miss** (recall 0% → 100%) but **over-flags promotional messages** (false alarms up to 33%). That points to the real next need: **more real normal + scam data** to tune the false-alarm rate — not a bigger English model.
+3. The headline number is always computed on our **real golden set**, never the classifier's own English split.
+
+**Analogy:** we hired a spam-sniffing dog trained in another country. It's excellent at home (English SMS) but doesn't recognise local scams — so it rides along as a quiet extra opinion, off by default, until we train it on local data.

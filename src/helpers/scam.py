@@ -277,9 +277,34 @@ def type_from_signals(codes: List[str], text: str = "") -> str:
     return (learned.type_for(text) if text else None) or "other"
 
 
-def analyze(text: str, flags: dict | None = None, language: str = "en") -> ScamResult:
-    """Full scam analysis: rules + Claude (sonnet), combined."""
+def classifier_signal(text: str) -> Tuple[str, str] | None:
+    """The trained classifier (Phase 10) as ONE extra signal, or None.
+
+    Only consulted when SCAM_CLASSIFIER is on and it is quite sure (>= threshold),
+    so it nudges borderline cases without overriding the rules or Claude."""
+    if not config.SCAM_CLASSIFIER:
+        return None
+    from ml import scam_classifier
+    prob = scam_classifier.scam_probability(text or "")
+    if prob >= config.SCAM_CLASSIFIER_THRESHOLD:
+        return ("ml_scam", f"a trained model finds this similar to known scams ({prob:.0%})")
+    return None
+
+
+def analyze(text: str, flags: dict | None = None, language: str = "en",
+            use_classifier: bool | None = None) -> ScamResult:
+    """Full scam analysis: rules + Claude (sonnet), combined.
+
+    use_classifier: None -> follow the SCAM_CLASSIFIER config; True/False override
+    it (used by scripts.compare_scam_configs to compare with/without the model)."""
     signals = detect_signals(text, flags)
+    want_clf = config.SCAM_CLASSIFIER if use_classifier is None else use_classifier
+    if want_clf:
+        from ml import scam_classifier
+        prob = scam_classifier.scam_probability(text or "")
+        if prob >= config.SCAM_CLASSIFIER_THRESHOLD:
+            signals = signals + [("ml_scam", f"a trained model finds this similar to "
+                                             f"known scams ({prob:.0%})")]
     r_risk = rule_risk(signals)
     codes = [c for c, _ in signals]
     rule_reasons = [why for _, why in signals]

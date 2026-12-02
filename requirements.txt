@@ -15,6 +15,7 @@ requests==2.32.3          # needed by faster-whisper to download the model
 rapidfuzz==3.11.0
 sentence-transformers==3.3.1
 chromadb==0.5.23
+googleapis-common-protos==1.65.0   # pin: newer versions need protobuf 6 and break chromadb
 
 # --- Scam helper: read QR codes in photos ("scan to receive money" tricks) ---
 opencv-python-headless==4.10.0.84
@@ -24,9 +25,13 @@ APScheduler==3.10.4      # the version python-telegram-bot 21.9's job queue supp
 
 # --- Phase 10 (optional): small scam classifier ---
 scikit-learn==1.6.1
+joblib==1.6.0            # saves/loads the trained scam classifier
+# kagglehub            # optional: only to download public datasets — `pip install kagglehub`
 
 # --- Phase 11: dashboard ---
 streamlit==1.41.1
+altair==5.5.0           # charts in the dashboard
+pandas==2.2.3            # tables/charts in the dashboard
 
 # --- Tests ---
 pytest==8.3.4

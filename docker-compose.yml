@@ -1,0 +1,42 @@
+# Saathi-Rakshak: bot + dashboard + local AI model (Ollama).
+#
+# The Claude Code backend needs the developer's host login, so inside Docker the
+# bot uses the free local model. Set TELEGRAM_BOT_TOKEN in a .env file first
+# (see .env.example). First run: `docker compose exec ollama ollama pull qwen2.5:3b`.
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_models:/root/.ollama
+    ports:
+      - "11434:11434"
+    restart: unless-stopped
+
+  bot:
+    build: .
+    env_file: .env
+    environment:
+      LLM_BACKEND: ollama
+      OLLAMA_URL: http://ollama:11434
+      DB_PATH: /app/data/saathi.db
+    volumes:
+      - ./data:/app/data        # database + fact-check index persist on the host
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+  dashboard:
+    build: .
+    environment:
+      DB_PATH: /app/data/saathi.db
+    command: streamlit run dashboard/app.py --server.port 8501 --server.address 0.0.0.0
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+    depends_on:
+      - bot
+    restart: unless-stopped
+
+volumes:
+  ollama_models:

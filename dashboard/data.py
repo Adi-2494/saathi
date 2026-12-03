@@ -39,14 +39,41 @@ class Elder:
     code: str
 
 
+# In-memory brute-force throttle for the code box (per dashboard process).
+_wrong_tries: list = []
+
+
+class TooManyTries(Exception):
+    """Raised when the family-code box has had too many wrong guesses."""
+
+
+def _throttled(now: float) -> bool:
+    global _wrong_tries
+    _wrong_tries = [t for t in _wrong_tries if now - t < config.DASHBOARD_TRIES_WINDOW]
+    return len(_wrong_tries) >= config.DASHBOARD_MAX_TRIES
+
+
 def elder_by_code(code: str) -> Optional[Elder]:
-    """The elderly user whose current family code matches (access check for the UI)."""
+    """The elderly user whose CURRENT (non-expired) family code matches.
+
+    Rate-limited and expiry-checked: a 6-digit code is small, so we block brute
+    force (DASHBOARD_MAX_TRIES per window) and reject codes past their 24 h life.
+    Raises TooManyTries once the limit is hit."""
+    import time
+    now = time.time()
     code = (code or "").strip()
     if not code:
         return None
-    for r in _rows("SELECT elder_user_id, elder_name, code FROM families WHERE code = ?", (code,)):
-        return Elder(r["elder_user_id"], r["elder_name"] or "—", r["code"])
-    return None
+    if _throttled(now):
+        raise TooManyTries
+    # code_expires guards against old codes working forever.
+    rows = _rows("SELECT elder_user_id, elder_name, code FROM families "
+                 "WHERE code = ? AND code_expires > ?", (code, now))
+    if not rows:
+        _wrong_tries.append(now)        # count only genuine misses
+        return None
+    r = rows[0]
+    return Elder(r["elder_user_id"], r["elder_name"] or "—", r["code"])
 
 
 def all_elders() -> List[Elder]:

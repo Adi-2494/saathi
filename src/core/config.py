@@ -99,3 +99,14 @@ FACTCHECK_MIN_SIMILARITY: float = float(os.getenv("FACTCHECK_MIN_SIMILARITY", "0
 SCAM_CLASSIFIER: bool = os.getenv("SCAM_CLASSIFIER", "off").lower() in ("1", "on", "true", "yes")
 # A message needs at least this scam probability before it counts as a signal.
 SCAM_CLASSIFIER_THRESHOLD: float = float(os.getenv("SCAM_CLASSIFIER_THRESHOLD", "0.75"))
+
+
+# --- Dashboard security (Phase 11) ---
+# "Local/demo mode" (view any profile without a family code) is OFF unless this is
+# set — it must never be on for a hosted dashboard.
+DASHBOARD_DEMO: bool = os.getenv("DASHBOARD_DEMO", "off").lower() in ("1", "on", "true", "yes")
+# Optional shared secret: if set, the dashboard asks for it before anything is shown.
+DASHBOARD_TOKEN: str = os.getenv("DASHBOARD_TOKEN", "")
+# Brute-force limit for the family-code box on the dashboard.
+DASHBOARD_MAX_TRIES: int = int(os.getenv("DASHBOARD_MAX_TRIES", "5"))
+DASHBOARD_TRIES_WINDOW: int = int(os.getenv("DASHBOARD_TRIES_WINDOW", "900"))  # 15 min

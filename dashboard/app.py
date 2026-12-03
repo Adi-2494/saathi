@@ -10,6 +10,7 @@ It reads the same SQLite database the bot fills (no data is changed here).
 """
 from __future__ import annotations
 
+import secrets
 import sys
 from pathlib import Path
 
@@ -28,14 +29,36 @@ def rupees(x) -> str:
     return f"₹{x:,.0f}" if isinstance(x, (int, float)) else "—"
 
 
+def _gate() -> bool:
+    """Optional shared-secret wall for a hosted dashboard (DASHBOARD_TOKEN).
+    Returns True when access is allowed (no token set, or the right token given)."""
+    from src.core import config
+    if not config.DASHBOARD_TOKEN:
+        return True
+    if st.session_state.get("dash_authed"):
+        return True
+    st.sidebar.header("🔒 Access")
+    entered = st.sidebar.text_input("Access token", type="password")
+    if entered and secrets.compare_digest(entered, config.DASHBOARD_TOKEN):
+        st.session_state["dash_authed"] = True
+        return True
+    if entered:
+        st.sidebar.error("Wrong token.")
+    st.info("This dashboard is protected. Enter the access token in the sidebar.")
+    return False
+
+
 def pick_elder() -> data.Elder | None:
     """Sidebar: unlock a relative with their family code (planner: code-protected)."""
+    from src.core import config
     st.sidebar.header("🔐 Family access")
     st.sidebar.caption("Enter the 6-digit family code your relative shared with you.")
     code = st.sidebar.text_input("Family code", max_chars=6, placeholder="e.g. 926914")
-    demo = st.sidebar.checkbox("Local/demo mode (no code)", value=False,
-                               help="For testing on this computer: pick any profile without a code.")
-    if demo:
+    # Demo mode (view any profile WITHOUT a code) is a privacy hole on a hosted
+    # dashboard, so it is available only when DASHBOARD_DEMO is explicitly enabled.
+    if config.DASHBOARD_DEMO:
+        st.sidebar.warning("⚠️ Demo mode is ON — any profile is viewable without a code. "
+                           "Never enable this on a hosted dashboard.")
         elders = data.all_elders()
         if not elders:
             st.sidebar.info("No families yet. Use /family in the bot first.")
@@ -44,7 +67,11 @@ def pick_elder() -> data.Elder | None:
         return names[st.sidebar.selectbox("Profile", list(names))]
     if not code:
         return None
-    elder = data.elder_by_code(code)
+    try:
+        elder = data.elder_by_code(code)
+    except data.TooManyTries:
+        st.sidebar.error("Too many wrong codes. Please wait a few minutes and try again.")
+        return None
     if elder is None:
         st.sidebar.error("No match. Codes change every 24 h — ask your relative for a fresh /family code.")
     return elder
@@ -136,6 +163,8 @@ def results_tab() -> None:
 
 def main() -> None:
     st.title("🛡️ Saathi-Rakshak — Family Dashboard")
+    if not _gate():
+        return
     elder = pick_elder()
     if elder is None:
         st.info("👈 Enter a family code in the sidebar to see your relative's dashboard.")

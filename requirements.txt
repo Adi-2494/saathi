@@ -3,7 +3,7 @@
 
 # --- Phase 1: bot skeleton + config ---
 python-telegram-bot[job-queue]==21.9   # job-queue extra: runs the reminder checker
-python-dotenv==1.0.1
+python-dotenv==1.2.2
 
 # --- Phase 2: understanding inputs (OCR, speech, language) ---
 pytesseract==0.3.13

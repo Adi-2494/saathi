@@ -71,6 +71,19 @@ def _consented(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     return False
 
 
+# --- Abuse throttle: cap how fast one user can trigger work (Claude calls, downloads) ---
+_rate_hits: dict = {}
+
+
+def _rate_ok(user_id: int) -> bool:
+    """False when this user has exceeded BOT_RATE_MAX messages in BOT_RATE_WINDOW."""
+    now = time.time()
+    hits = [t for t in _rate_hits.get(user_id, []) if now - t < config.BOT_RATE_WINDOW]
+    hits.append(now)
+    _rate_hits[user_id] = hits
+    return len(hits) <= config.BOT_RATE_MAX
+
+
 async def _echo_message(update: Update, context: ContextTypes.DEFAULT_TYPE,
                         msg: Message) -> None:
     """Understand -> route -> store -> helper or chat reply."""
@@ -778,6 +791,9 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _consented(update, context):
         await update.message.reply_text(M.PLEASE_AGREE)
         return
+    if not _rate_ok(update.effective_user.id):
+        await update.message.reply_text(M.RATE_LIMITED)
+        return
     try:
         # Answering an /addmed question ("Which medicine?" / "At what times?")
         if await _continue_addmed(update, context):
@@ -805,6 +821,9 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if not _consented(update, context):
         await update.message.reply_text(M.PLEASE_AGREE)
+        return
+    if not _rate_ok(update.effective_user.id):
+        await update.message.reply_text(M.RATE_LIMITED)
         return
     try:
         os.makedirs(_INCOMING, exist_ok=True)
@@ -838,6 +857,9 @@ async def on_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     if not _consented(update, context):
         await update.message.reply_text(M.PLEASE_AGREE)
+        return
+    if not _rate_ok(update.effective_user.id):
+        await update.message.reply_text(M.RATE_LIMITED)
         return
     try:
         await update.message.reply_text(M.TRANSCRIBING)

@@ -7,9 +7,9 @@ python-dotenv==1.0.1
 
 # --- Phase 2: understanding inputs (OCR, speech, language) ---
 pytesseract==0.3.13
-Pillow==11.1.0
+Pillow==13.0.0            # security: 11.x had image-parsing CVEs (user-supplied photos)
 faster-whisper==1.1.1
-requests==2.32.3          # needed by faster-whisper to download the model
+requests==2.34.2          # needed by faster-whisper to download the model
 
 # --- Phase 4/8: matching + fact-check search ---
 rapidfuzz==3.11.0
@@ -29,7 +29,7 @@ joblib==1.6.0            # saves/loads the trained scam classifier
 # kagglehub            # optional: only to download public datasets — `pip install kagglehub`
 
 # --- Phase 11: dashboard ---
-streamlit==1.41.1
+streamlit==1.68.0
 altair==5.5.0           # charts in the dashboard
 pandas==2.2.3            # tables/charts in the dashboard
 

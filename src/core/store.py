@@ -8,6 +8,7 @@ We store ONLY redacted text (never the raw personal version).
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
 from typing import Any, Optional
@@ -17,8 +18,16 @@ from . import config
 
 def connect() -> sqlite3.Connection:
     """Open the shared SQLite database and ensure tables exist."""
+    new = not os.path.exists(config.DB_PATH)
     conn = sqlite3.connect(config.DB_PATH)
     conn.row_factory = sqlite3.Row
+    if new:
+        # The DB holds redacted message text and family links — keep it owner-only
+        # (0600) so other local users can't read it. Best-effort (no-op on Windows).
+        try:
+            os.chmod(config.DB_PATH, 0o600)
+        except OSError:
+            pass
     _ensure_schema(conn)
     return conn
 

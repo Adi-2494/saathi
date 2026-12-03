@@ -651,3 +651,9 @@ FB_THANKS_DOWN = ("🙏 धन्यवाद, मैं इससे सीख�
                   "Thank you, I'll learn from this. If you think it's a scam, don't pay or click; "
                   "call 1930 for help.")
 FB_EXPIRED = "⌛ यह बटन पुराना हो गया / This button has expired."
+
+
+# Shown when one user sends too many messages too fast (abuse throttle).
+RATE_LIMITED = ("🙏 कृपया थोड़ा धीरे! आप बहुत तेज़ी से मैसेज भेज रहे हैं। एक मिनट रुककर फिर भेजें।\n"
+                "Please slow down a little — you're sending messages very fast. "
+                "Wait a minute and try again.")

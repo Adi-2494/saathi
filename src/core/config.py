@@ -110,3 +110,10 @@ DASHBOARD_TOKEN: str = os.getenv("DASHBOARD_TOKEN", "")
 # Brute-force limit for the family-code box on the dashboard.
 DASHBOARD_MAX_TRIES: int = int(os.getenv("DASHBOARD_MAX_TRIES", "5"))
 DASHBOARD_TRIES_WINDOW: int = int(os.getenv("DASHBOARD_TRIES_WINDOW", "900"))  # 15 min
+
+
+# --- Bot abuse throttle (per Telegram user) ---
+# Caps how many messages/photos/voice notes one user can trigger in a window, so a
+# flood can't run up Claude usage or overload the bot. Generous for a real user.
+BOT_RATE_MAX: int = int(os.getenv("BOT_RATE_MAX", "20"))
+BOT_RATE_WINDOW: int = int(os.getenv("BOT_RATE_WINDOW", "60"))  # seconds
